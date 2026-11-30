@@ -141,3 +141,45 @@ def test_post_submit_poll_tolerates_transient_teardown():
 
     assert receipt.status == "applied"
     assert client.submissions == 1
+
+
+@pytest.mark.parametrize("status", [
+    "O", "Out", "OUT", " out ", "IR", "Reserve/Injured", "PUP", "Reserve/PUP", "NFI", "Reserve/NFI",
+])
+def test_fresh_snapshot_rejects_starting_an_unavailable_player(status):
+    # The move can have been recommended while the player was healthy;
+    # apply must enforce the injury tag on its own fresh roster read.
+    moves = flex_swap()
+    client = Client(snapshot())
+    client.current = replace(client.current, roster=tuple(
+        replace(p, injury_status=status) if p.yahoo_id == "8" else p for p in client.current.roster))
+
+    with pytest.raises(LineupError, match="unavailable"):
+        YahooLineupOperator(client, client.read_snapshot).apply(moves)
+
+    assert client.submissions == 0
+    assert next(p.slot for p in client.current.roster if p.yahoo_id == "8") == "BN"
+
+
+def test_unavailable_starter_can_still_be_benched():
+    client = Client(snapshot())
+    client.current = replace(client.current, roster=tuple(
+        replace(p, injury_status="O") if p.yahoo_id == "7" else p for p in client.current.roster))
+
+    receipt = YahooLineupOperator(client, client.read_snapshot, timeout=0.01).apply(flex_swap())
+
+    assert receipt.status == "applied"
+    assert client.submissions == 1
+    assert next(p.slot for p in client.current.roster if p.yahoo_id == "7") == "BN"
+
+
+@pytest.mark.parametrize("status", ["Q", "Questionable", "D", "Doubtful"])
+def test_advisory_tag_does_not_block_a_legal_start(status):
+    client = Client(snapshot())
+    client.current = replace(client.current, roster=tuple(
+        replace(p, injury_status=status) if p.yahoo_id == "8" else p for p in client.current.roster))
+
+    receipt = YahooLineupOperator(client, client.read_snapshot, timeout=0.01).apply(flex_swap())
+
+    assert receipt.status == "applied"
+    assert client.submissions == 1

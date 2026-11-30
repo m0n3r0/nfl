@@ -175,6 +175,27 @@ second submission.
 The tool never chooses players. A recommendation/model layer must produce the
 IDs and explain the projected delta separately.
 
+### Injury eligibility
+
+The recommender excludes **Out** (`O` / `OUT`) and IR/PUP/NFI-level tags from
+automatic starting-slot selection. It checks both the live Yahoo roster and
+the identity-matched model injury status; an advisory tag in one source cannot
+override an unavailable designation in the other. These players are reported
+at zero projected points **and removed from the candidate pool**, even when
+the model projection is positive, missing, or tied with a healthy replacement.
+Questionable/Doubtful remain advisory, not automatic exclusions.
+
+An unavailable starter is benched when a legal, evaluated replacement exists.
+Game locks and manual pins still hold; an unavailable starter left in place
+because of either constraint or a lack of eligible replacements gets an
+explicit **manual attention required** warning. The operator never drops a
+player or creates an illegal slot layout to clear an injury.
+
+The submission layer independently checks its fresh Yahoo snapshot before
+posting: it rejects any move into a starting slot for an unavailable player,
+but allows benching one. A late designation therefore halts `--apply` with
+`lineup_halted` instead of submitting the stale recommendation.
+
 ## Waiver claims
 
 Prepare an exact claim without creating it:

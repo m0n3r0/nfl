@@ -101,6 +101,19 @@ def test_penalty_factor():
     assert injuries.penalty_factor(None) == 1.0
 
 
+@pytest.mark.parametrize("status", [
+    "O", "Out", "OUT", " out ", "IR", "Reserve/Injured", "PUP", "Reserve/PUP", "NFI", "Reserve/NFI",
+])
+def test_unavailable_statuses_accept_yahoo_and_model_spellings(status):
+    assert injuries.is_unavailable(status) is True
+    assert injuries.penalty_factor(status) == 0.0
+
+
+@pytest.mark.parametrize("status", ["", "Q", "Questionable", "D", "Doubtful", None, float("nan"), pd.NA])
+def test_advisory_and_missing_statuses_are_not_excluded(status):
+    assert injuries.is_unavailable(status) is False
+
+
 def _corpus(injury_rows):
     schedule = pd.DataFrame([
         {"week": 1, "team": "KC", "opponent": "CIN", "home": True, "game_id": "g1"},

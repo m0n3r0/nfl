@@ -26,8 +26,20 @@ INJURY_GLOB = str(REPO_ROOT / "data" / "raw" / "injuries_[0-9]*.csv")
 
 # Statuses that make a player unstartable for the week.
 INJURY_EXCLUDE_STATUSES = {"Out", "IR", "Reserve/Injured", "Reserve/PUP", "Reserve/NFI"}
+# Yahoo renders short tags (notably O rather than Out). Share the same hard
+# exclusion policy between projections, lineup selection, and submission.
+_UNAVAILABLE_STATUSES = {status.upper() for status in INJURY_EXCLUDE_STATUSES} | {"O", "PUP", "NFI"}
 # Statuses that reduce confidence but keep the player startable.
 INJURY_PENALTY_FACTOR = {"Doubtful": 0.60, "Questionable": 0.85}
+
+
+def is_unavailable(status: object) -> bool:
+    """Whether a Yahoo/model injury tag rules a player out of a starting slot.
+
+    Missing values (including pandas NA/NaN) are not injury designations;
+    Questionable/Doubtful remain advisory rather than hard exclusions.
+    """
+    return isinstance(status, str) and status.strip().upper() in _UNAVAILABLE_STATUSES
 
 
 def _latest_injury_file(current_season: int) -> str | None:
@@ -95,6 +107,6 @@ def build_injuries(current_season: int = SCHEDULE_SEASON) -> pd.DataFrame:
 
 def penalty_factor(status: object) -> float:
     """Projection multiplier for an injury status (0 = unstartable)."""
-    if status in INJURY_EXCLUDE_STATUSES:
+    if is_unavailable(status):
         return 0.0
     return INJURY_PENALTY_FACTOR.get(status, 1.0)

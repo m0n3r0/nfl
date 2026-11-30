@@ -3,7 +3,8 @@
 Pure decision layer: no CDP, no I/O. The tool wrapper (tools/weekly_lineup.py)
 supplies the live TeamSnapshot and the src weekly projection table; this module
 emits the exact LineupMove tuples the verified operator can apply, plus the
-warnings a human must see. Fail-closed: unevaluated players stay put.
+warnings a human must see. Fail-closed: unevaluated players stay put unless
+Yahoo explicitly rules them out.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import pandas as pd
+
+from src.injuries import is_unavailable
 
 from .identity import TEAM_ALIASES, YahooPlayerIdentity, reconcile_identities
 from .lineup import LineupMove
@@ -71,6 +74,17 @@ def _evaluation_maps(projections: pd.DataFrame) -> tuple[dict, dict, dict]:
     return proj_week, on_bye, injury
 
 
+def _effective_injury_status(yahoo_status: object, model_status: object) -> str:
+    """Prefer Yahoo's tag, but never let an advisory tag mask either source's Out.
+
+    Only use a model status after an actionable identity match. Filtering by
+    type also avoids truth-testing pandas NA or reporting NaN as an injury.
+    """
+    statuses = [s.strip() for s in (yahoo_status, model_status)
+                if isinstance(s, str) and s.strip()]
+    return next((s for s in statuses if is_unavailable(s)), statuses[0] if statuses else "")
+
+
 def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
                    pinned: AbstractSet[str] = frozenset()) -> LineupProposal:
     """Recommend the best legal lineup and the exact moves to reach it.
@@ -78,9 +92,13 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
     Locked players (their game already kicked off) keep their slot — Yahoo will
     not move them anyway. Pinned players (manual pins from the web UI, see
     src/pins.py) keep their slot too, starter or bench: the user's manual
-    choice outranks the projection. Unmapped players keep their slot with a
-    warning: a player we cannot evaluate is never swapped on a guess. Bye-week
-    players count as 0 and sink below any evaluated bench replacement; if no
+    choice outranks the projection. Out/IR-level injury tags from Yahoo OR the
+    matched model are hard exclusions, even with a positive/missing projection.
+    An unavailable starter is benched when a legal replacement exists; locks,
+    pins, and unfillable slots remain intact with a manual-attention warning.
+    Other unmapped players keep their slot with a warning: a player we cannot
+    evaluate is never swapped on a guess. Bye-week players count as 0 and sink
+    below any evaluated bench replacement; if no
     replacement exists the starter stays and a warning says the slot is
     effectively empty.
     """
@@ -95,14 +113,23 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
     if "on_bye" not in projections.columns:
         warnings.append("projection frame has no bye data; bye-week players are evaluated at full projection")
     if "injury_status" not in projections.columns:
-        warnings.append("projection frame has no injury data; injured players are evaluated at full projection")
+        warnings.append("projection frame has no injury data; relying on Yahoo roster injury tags")
     evaluated: dict[str, float | None] = {}
     notes: dict[str, str] = {}
+    unavailable: dict[str, str] = {}
     for player in snapshot.roster:
         mapping = mappings[player.yahoo_id]
+        status = _effective_injury_status(
+            player.injury_status, injury.get(mapping.internal_id) if mapping.actionable else None)
         note = ""
         value: float | None = None
-        if mapping.actionable:
+        if is_unavailable(status):
+            # A known inactive needs no model estimate to be safely benched.
+            # Zero is for reporting; ranked below excludes him altogether so
+            # ties, negative projections, or missing depth cannot promote him.
+            value = 0.0
+            unavailable[player.yahoo_id] = status
+        elif mapping.actionable:
             raw = proj_week[mapping.internal_id]
             if pd.isna(raw):
                 # A matched player whose projection is NaN is unevaluated, not
@@ -119,23 +146,25 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
                 if on_bye.get(mapping.internal_id):
                     value = 0.0
                     note = "bye"
-                elif injury.get(mapping.internal_id):
-                    note = f"injury: {injury[mapping.internal_id]}"
         elif player.position in {"K", "DEF"}:
             note = "no projection data; kept"
         else:
             note = f"unmapped ({mapping.status})"
             warnings.append(f"{player.name} ({player.position}) is {mapping.status}; kept in {player.slot}")
+        if note == "bye" and player.slot not in {"BN"} | INJURED_RESERVE_SLOTS:
+            warnings.append(f"{player.name} is on BYE in week {week} and currently in {player.slot}")
+        if status:
+            note = (note + ", " if note else "") + f"injury: {status}"
+            if player.yahoo_id in unavailable:
+                note += "; unavailable"
         if player.locked:
             note = (note + ", " if note else "") + "locked"
         if player.yahoo_id in pinned:
             note = (note + ", " if note else "") + "pinned"
         evaluated[player.yahoo_id] = value
         notes[player.yahoo_id] = note
-        if note == "bye" and player.slot != "BN":
-            warnings.append(f"{player.name} is on BYE in week {week} and currently in {player.slot}")
-        if note.startswith("injury:") and player.slot != "BN":
-            warnings.append(f"{player.name} is {note.split(': ')[1]} and currently in {player.slot}")
+        if status and player.slot not in {"BN"} | INJURED_RESERVE_SLOTS:
+            warnings.append(f"{player.name} is {status} and currently in {player.slot}")
 
     fixed: dict[str, str] = {}  # yahoo_id -> slot kept
     for player in snapshot.roster:
@@ -163,7 +192,7 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
         fill_slots.extend([slot] * n_open)
 
     ranked = sorted(
-        (p for p in movable if evaluated[p.yahoo_id] is not None),
+        (p for p in movable if evaluated[p.yahoo_id] is not None and p.yahoo_id not in unavailable),
         key=lambda p: evaluated[p.yahoo_id],  # type: ignore[arg-type]
         reverse=True,
     )
@@ -219,6 +248,20 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
     for slot, n in sorted(needed.items()):
         if filled[slot] < n:
             warnings.append(f"slot {slot} has no evaluated starter for week {week}")
+
+    for player in snapshot.roster:
+        slot = proposed.get(player.yahoo_id, player.slot)
+        if player.yahoo_id in unavailable and slot not in {"BN"} | INJURED_RESERVE_SLOTS:
+            reasons = []
+            if player.locked:
+                reasons.append("locked")
+            if player.yahoo_id in pinned:
+                reasons.append("pinned")
+            reason = ", ".join(reasons) or "no eligible evaluated replacement"
+            warnings.append(
+                f"{player.name} is unavailable ({unavailable[player.yahoo_id]}) and remains in {slot}; "
+                f"manual attention required: {reason}"
+            )
 
     moves = tuple(
         LineupMove(yahoo_id=p.yahoo_id, from_slot=p.slot, to_slot=proposed[p.yahoo_id])
@@ -286,15 +329,16 @@ def monitor_report(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int)
         mapping = mappings[player.yahoo_id]
         if player.locked and player.slot not in {"BN", "IR", "IL"}:
             locked.append(player.name)
+        status = _effective_injury_status(
+            player.injury_status, injury.get(mapping.internal_id) if mapping.actionable else None)
+        if status:
+            injured.append(f"{player.name} ({status}, {player.slot})")
         if not mapping.actionable:
             if player.position not in {"K", "DEF"}:
                 unevaluated.append(f"{player.name} ({mapping.status})")
             continue
         if on_bye.get(mapping.internal_id):
             bye.append(f"{player.name} ({player.slot})")
-        status = player.injury_status or injury.get(mapping.internal_id)
-        if status:
-            injured.append(f"{player.name} ({status}, {player.slot})")
 
     return {
         "week": week,

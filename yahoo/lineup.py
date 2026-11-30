@@ -12,6 +12,9 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Protocol
 from urllib.parse import urlparse
+
+from src.injuries import is_unavailable
+
 from .cdp import CdpError
 from .team import EXPECTED_ACTIVE_SLOTS, INJURED_RESERVE_SLOTS, TEAM_PATH, TeamSnapshot, YahooTeamReader
 
@@ -59,7 +62,8 @@ def _validate_moves(snapshot: TeamSnapshot, moves: tuple[LineupMove, ...], form:
     if len(ids) != len(set(ids)):
         raise LineupError("each Yahoo player ID may appear only once")
 
-    current = {player.yahoo_id: player.slot for player in snapshot.roster}
+    players = {player.yahoo_id: player for player in snapshot.roster}
+    current = {yahoo_id: player.slot for yahoo_id, player in players.items()}
     if not isinstance(form, dict) or form.get("path") != TEAM_PATH or form.get("action") != f"{TEAM_PATH}/editroster":
         raise LineupError("lineup form identity check failed")
     fields = form.get("fields")
@@ -78,6 +82,14 @@ def _validate_moves(snapshot: TeamSnapshot, moves: tuple[LineupMove, ...], form:
         options = field.get("options")
         if not isinstance(options, dict) or move.to_slot not in options or options[move.to_slot]:
             raise LineupError(f"Yahoo ID {move.yahoo_id} cannot move to unlocked slot {move.to_slot}")
+        player = players[move.yahoo_id]
+        if move.to_slot not in {"BN"} | INJURED_RESERVE_SLOTS and is_unavailable(player.injury_status):
+            # Yahoo may offer a legal slot even for an Out player. Enforce the
+            # latest injury designation here, not only in the earlier proposal.
+            raise LineupError(
+                f"{player.name} (Yahoo ID {move.yahoo_id}) is unavailable ({player.injury_status}); "
+                f"cannot start in {move.to_slot}"
+            )
         resulting[move.from_slot] -= 1
         resulting[move.to_slot] += 1
 

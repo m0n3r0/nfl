@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import replace
 
 import pandas as pd
+import pytest
 
 from yahoo.recommend import apply_schedule_locks, propose_lineup
 from yahoo.team import EXPECTED_ACTIVE_SLOTS, RosterPlayer, TeamSnapshot
@@ -325,3 +326,162 @@ def test_no_pins_is_the_default_behaviour():
                               pinned=frozenset())
     assert moves_of(default) == moves_of(explicit)
     assert ("9", "BN", "WR") in moves_of(default)  # the swap still happens
+
+
+@pytest.mark.parametrize("purdy_slot", ["BN", "QB"])
+def test_nov_29_cron_out_purdy_is_benched(purdy_slot):
+    # QB matchup recorded at 2026-11-29T14:47:01.723933+00:00:
+    # Purdy (O, 16.35) wrongly replaced Geno (15.57). Also cover repairing
+    # that lineup before kickoff. The other roster rows are synthetic.
+    snap = snapshot()
+    roster = list(snap.roster)
+    roster[0] = replace(roster[0], yahoo_id="26662", name="Geno Smith", team="NYJ",
+                        slot="QB" if purdy_slot == "BN" else "BN")
+    roster[11] = replace(roster[11], yahoo_id="34218", name="Brock Purdy", team="SF",
+                         slot=purdy_slot, injury_status="O")
+    snap = replace(snap, week=12, roster=tuple(roster))
+    proj = projections(dict(BASE, **{"Qb One": 15.57, "Qb Bench": 16.35}))
+    proj.loc[proj.player_id == "00-1", ["player_display_name", "last_team"]] = ["Geno Smith", "NYJ"]
+    proj.loc[proj.player_id == "00-12", ["player_display_name", "last_team"]] = ["Brock Purdy", "SF"]
+
+    proposal = propose_lineup(snap, proj, week=12)
+
+    assert proposed_slot(proposal, "34218") == "BN"
+    assert proposed_slot(proposal, "26662") == "QB"
+    purdy = next(p for p in proposal.plan if p.yahoo_id == "34218")
+    assert purdy.proj_week == 0.0
+    assert "injury: O" in purdy.note
+    assert Counter(p.proposed_slot for p in proposal.plan) == EXPECTED_ACTIVE_SLOTS
+    expected = set() if purdy_slot == "BN" else {
+        ("34218", "QB", "BN"), ("26662", "BN", "QB")}
+    assert moves_of(proposal) == expected
+
+
+@pytest.mark.parametrize("status", [
+    "O", "Out", "OUT", " out ", "IR", "Reserve/Injured", "PUP", "Reserve/PUP", "NFI", "Reserve/NFI",
+])
+@pytest.mark.parametrize("source", ["yahoo", "model"])
+def test_unavailable_bench_player_is_excluded_despite_high_projection(status, source):
+    snap = snapshot()
+    if source == "yahoo":
+        snap = replace(snap, roster=tuple(
+            replace(p, injury_status=status) if p.yahoo_id == "12" else p for p in snap.roster))
+    injuries = {"Qb Bench": status} if source == "model" else {}
+    proj = projections(dict(BASE, **{"Qb Bench": 30.0}), injuries=injuries)
+
+    proposal = propose_lineup(snap, proj, week=1)
+
+    assert proposed_slot(proposal, "12") == "BN"
+    assert proposal.moves == ()
+    assert next(p.proj_week for p in proposal.plan if p.yahoo_id == "12") == 0.0
+
+
+@pytest.mark.parametrize("replacement_points", [0.0, -1.0])
+def test_out_is_a_hard_exclusion_not_just_a_zero_projection(replacement_points):
+    # Merely zeroing the Out starter would keep him on ties or above a
+    # negative-projection healthy replacement.
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status="O") if p.yahoo_id == "1" else p for p in snap.roster))
+    proj = projections(dict(BASE, **{"Qb Bench": replacement_points}))
+
+    proposal = propose_lineup(snap, proj, week=1)
+
+    assert proposed_slot(proposal, "1") == "BN"
+    assert proposed_slot(proposal, "12") == "QB"
+    assert Counter(p.proposed_slot for p in proposal.plan) == EXPECTED_ACTIVE_SLOTS
+
+
+@pytest.mark.parametrize("missing", ["unmapped", "nan", "injury_column"])
+def test_yahoo_out_starter_can_be_replaced_without_usable_model_data(missing):
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status="O") if p.yahoo_id == "1" else p for p in snap.roster))
+    proj = projections(BASE)
+    if missing == "unmapped":
+        proj = proj[proj.player_id != "00-1"]
+    elif missing == "nan":
+        proj.loc[proj.player_id == "00-1", "proj_week"] = float("nan")
+    else:
+        proj = proj.drop(columns=["injury_status"])
+
+    proposal = propose_lineup(snap, proj, week=1)
+
+    assert proposed_slot(proposal, "1") == "BN"
+    assert proposed_slot(proposal, "12") == "QB"
+    assert Counter(p.proposed_slot for p in proposal.plan) == EXPECTED_ACTIVE_SLOTS
+
+
+@pytest.mark.parametrize("yahoo_status,model_status", [("O", "Questionable"), ("Q", "Out")])
+def test_advisory_tag_cannot_mask_an_out_tag_from_the_other_source(yahoo_status, model_status):
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status=yahoo_status) if p.yahoo_id == "12" else p for p in snap.roster))
+    proj = projections(dict(BASE, **{"Qb Bench": 30.0}), injuries={"Qb Bench": model_status})
+
+    proposal = propose_lineup(snap, proj, week=1)
+
+    assert proposed_slot(proposal, "12") == "BN"
+    assert proposal.moves == ()
+
+
+@pytest.mark.parametrize("constraint", [
+    "locked", "pinned", "locked_bench", "pinned_bench", "out_bench", "unmapped_bench",
+])
+def test_out_starter_that_cannot_be_replaced_warns_and_preserves_legal_slots(constraint):
+    locked = {"1"} if constraint == "locked" else {"12"} if constraint == "locked_bench" else set()
+    pinned = {"1"} if constraint == "pinned" else {"12"} if constraint == "pinned_bench" else set()
+    snap = snapshot(locked=locked)
+    tagged_ids = {"1", "12"} if constraint == "out_bench" else {"1"}
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status="O") if p.yahoo_id in tagged_ids else p for p in snap.roster))
+    proj = projections(dict(BASE, **{"Qb Bench": 30.0}))
+    if constraint == "unmapped_bench":
+        proj = proj[proj.player_id != "00-12"]
+
+    proposal = propose_lineup(snap, proj, week=1, pinned=pinned)
+
+    assert proposed_slot(proposal, "1") == "QB"
+    assert proposed_slot(proposal, "12") == "BN"
+    assert proposal.moves == ()
+    assert Counter(p.proposed_slot for p in proposal.plan) == EXPECTED_ACTIVE_SLOTS
+    assert any("Qb One" in w and "manual attention" in w for w in proposal.warnings)
+
+
+@pytest.mark.parametrize("status", ["Q", "Questionable", "D", "Doubtful"])
+def test_yahoo_advisory_injury_tags_do_not_exclude_players(status):
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status=status) if p.yahoo_id == "12" else p for p in snap.roster))
+    proposal = propose_lineup(snap, projections(dict(BASE, **{"Qb Bench": 30.0})), week=1)
+
+    assert proposed_slot(proposal, "12") == "QB"
+    assert next(p.proj_week for p in proposal.plan if p.yahoo_id == "12") == 30.0
+    assert status in next(p.note for p in proposal.plan if p.yahoo_id == "12")
+
+
+def test_monitor_reports_yahoo_out_even_when_player_is_unmapped():
+    from yahoo.recommend import monitor_report
+
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status="O") if p.yahoo_id == "1" else p for p in snap.roster))
+    proj = projections(BASE)
+    proj = proj[proj.player_id != "00-1"]
+
+    report = monitor_report(snap, proj, week=1)
+
+    assert report["injury_tags"] == ["Qb One (O, QB)"]
+    assert report["unevaluated"] == ["Qb One (unmapped)"]
+    assert report["needs_attention"] is True
+
+
+def test_live_injury_note_does_not_hide_a_bye_warning():
+    snap = snapshot()
+    snap = replace(snap, roster=tuple(
+        replace(p, injury_status="Q") if p.yahoo_id == "3" else p for p in snap.roster))
+    proposal = propose_lineup(snap, projections(BASE, on_bye={"Rb Two"}), week=6)
+
+    assert proposed_slot(proposal, "3") == "BN"
+    assert any("Rb Two" in w and "BYE" in w for w in proposal.warnings)
+    assert "injury: Q" in next(p.note for p in proposal.plan if p.yahoo_id == "3")
