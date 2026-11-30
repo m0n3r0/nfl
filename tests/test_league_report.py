@@ -171,6 +171,24 @@ def test_all_rosters_excludes_own_team(harness, monkeypatch, capsys):
     assert TEAM_ID not in called_with  # ours is never read
 
 
+def test_all_rosters_default_pacing_is_10s(harness, monkeypatch, capsys):
+    """WAF pacing defaults to 10s between team pages (was 3s, too aggressive
+    now that game-day windows do full reads as well as the nightly one)."""
+    monkeypatch.setattr(sys, "argv", ["league_report.py", "--all-rosters"])
+    _green_stubs(monkeypatch)
+    monkeypatch.setattr(league_report, "team_ids",
+                        lambda client: {"A": "3", "B": "4", "C": "5"})
+    monkeypatch.setattr(league_report, "opponent_roster",
+                        lambda client, tid: [{"name": f"Player {tid}"}])
+    sleeps = []
+    monkeypatch.setattr(league_report.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    assert league_report.main() == 0
+    capsys.readouterr()
+    assert sleeps.count(10.0) == 2  # between 3 opponent reads
+    assert 3.0 not in sleeps
+
+
 def test_all_rosters_reads_ids_before_leaving_standings_page(harness, monkeypatch, capsys):
     """team_ids only works on the standings page; the order is load-bearing."""
     monkeypatch.setattr(sys, "argv",

@@ -345,26 +345,28 @@ launchd agent (`tools/live_points.py --loop`); install with
   overnight waiver run, plus a data refresh for the new week's projections.
   If it still holds the flock at 20:24 the daily run simply skips — the
   waiver run already produces the full report.
-- nightly 21:19: league snapshot (standings + matchup + **all 10 rosters
+- nightly 21:19 and game-day windows (Tue/Fri 08:05–13:35, Mon 02:05–13:35): league snapshot (standings + matchup + **all 10 rosters
   including our own**, with Yahoo Proj Pts; the 9 opponent reads are paced
-  with the default 3s `--roster-delay` plus each read's 2s settle ≈ 5s/team,
-  ~60-90s total; our own roster is evaluated on the team page we return to
+  with the default 10s `--roster-delay` plus each read's 2s settle ≈ 12s/team,
+  ~2min total; our own roster is evaluated on the team page we return to
   anyway — zero extra navigation) persisted to
   `logs/league-report.json` and appended to the season history
   `logs/league-report.jsonl` — the local web UI's `/league` pages read these
   files; the web process itself never touches Yahoo. The same run syncs
   team logos from the public CDNs (`tools/logo_sync.py`, URL-cached).
-- game days at :05/:35 past the hour, Fri 08-13 / Mon 02-13 / Tue 08-13 JST
-  (= Thu/Sun/Mon NFL windows ET): light score refresh — standings, the full
-  week scoreboard (every matchup's live score, read off the league home page
-  at no extra request cost), and our matchup. No roster reads, so each run is
-  ~3 page loads; `--out` merges into the snapshot so the nightly rosters
-  survive. These snapshots are now the **reconciliation backstop** for
-  realtime points: the `com.fdnation.livepoints` launchd agent
+- game days at :05/:35 past the hour, Tue/Fri 08-13 / Mon 02-13 JST
+  (= Mon/TNF NFL windows ET): **full roster + score refresh** — standings, the
+  full week scoreboard (every matchup's live score, read off the league home page
+  at no extra request cost), our matchup, and all 10 rosters paced 10s apart.
+  Reading rosters here is what keeps the live-points starter map current: lineups
+  changed after the nightly snapshot used to be counted all week. Each run is
+  ~2 min (10s pace + 2s settle per team) instead of ~3 page loads. These
+  snapshots are also the **reconciliation backstop** for realtime points: the
+  `com.fdnation.livepoints` launchd agent
   (`tools/live_points.py --loop`, ESPN-only, zero Yahoo requests) updates
   `logs/live-points.json` every ~10s during games and nfl-webd pushes it to
   the browser over `/ws`, so the `/league` scoreboard is ~10-15s from live;
-  a fresh light snapshot (<= 3 min) that disagrees by > 0.5 flags drift and
+  a fresh snapshot (<= 3 min) that disagrees by > 0.5 flags drift and
   the UI falls back to Yahoo's verified number. See README → "Live points".
 - Sunday 09:37: weekly profile backup (local-only file copy — no Yahoo
   requests), keeping rung 2 of the recovery ladder fresh as cookies rotate.

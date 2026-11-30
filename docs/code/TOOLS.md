@@ -79,24 +79,26 @@ flowchart TD
 
 ## league_report.py — the league snapshot robot
 
-Nightly `--all-rosters` (21:19) + game-day `--light` (:05/:35).
+Nightly `--all-rosters` (21:19) **and game-day windows** (Tue/Fri/Mon :05/:35),
+both full reads paced 10s apart for the WAF.
 
 - Full: standings + scoreboard + matchup + **all 10 rosters** (9 paced
-  opponent reads with `--roster-delay` 3s + 2s settle; our own via
+  opponent reads with `--roster-delay` 10s + 2s settle; our own via
   `my_roster()` in place — zero extra navigation) + logo sync.
-- Light: standings + full-week scoreboard + our matchup (~3 page loads,
-  no roster reads). `merge_report()` refreshes the snapshot **without
-  dropping the nightly rosters**.
+- `--light` remains available for manual gentle checks: standings +
+  full-week scoreboard + our matchup (~3 page loads, no roster reads).
+  `merge_report()` refreshes the snapshot **without dropping the last full
+  roster set**.
 - `write_report()` atomic; `append_audit()` adds one line to the season
   history `league-report.jsonl` (Matchup's past weeks read it).
 - WAF → exit 2 + `waf_blocked`, restore skipped.
 
 ```mermaid
 flowchart TD
-    MODE{"🩵 full or --light?"} -->|full| F["🟢 standings + scoreboard + matchup<br/>+ 9 opponent rosters (paced)<br/>+ my_roster (in place) + logos"]
+    MODE{"🩵 full (cron) or --light (manual)?"} -->|full| F["🟢 standings + scoreboard + matchup<br/>+ 9 opponent rosters (10s paced)<br/>+ my_roster (in place) + logos"]
     MODE -->|light| L["🟢 standings + scoreboard + matchup<br/>~3 loads, no rosters"]
     F --> W["🟡 write_report (atomic)"]
-    L --> M["🟡 merge_report<br/>keep nightly rosters"]
+    L --> M["🟡 merge_report<br/>keep last full rosters"]
     W & M --> A["🟡 append_audit → season history .jsonl"]
     A --> WEB["🟢 /league pages + reconciliation<br/>backstop for live points"]
     classDef fn fill:#2d4a22,stroke:#6abf4b,color:#fff

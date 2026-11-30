@@ -8,7 +8,7 @@ NFL_CRON="@REPO_ROOT@/tools/cron.sh"
 23 1 * * 1 /bin/sh "$NFL_CRON" team_operator.py --apply
 11 20 * * 3 /bin/sh "$NFL_CRON" team_operator.py --waiver-scan --refresh-data --jev 5
 19 21 * * * /bin/sh "$NFL_CRON" league_report.py --all-rosters --out logs/league-report.json --audit logs/league-report.jsonl
-5,35 8-13 * * 2,5 /bin/sh "$NFL_CRON" league_report.py --light --out logs/league-report.json --audit logs/league-report.jsonl
-5,35 2-13 * * 1 /bin/sh "$NFL_CRON" league_report.py --light --out logs/league-report.json --audit logs/league-report.jsonl
+5,35 8-13 * * 2,5 /bin/sh "$NFL_CRON" league_report.py --all-rosters --roster-delay 10 --out logs/league-report.json --audit logs/league-report.jsonl
+5,35 2-13 * * 1 /bin/sh "$NFL_CRON" league_report.py --all-rosters --roster-delay 10 --out logs/league-report.json --audit logs/league-report.jsonl
 37 9 * * 0 /bin/sh "$NFL_CRON" profile_backup.py
 # END FD NATION NFL

@@ -10,8 +10,8 @@ Cache: an unchanged URL with an existing file is never re-downloaded.
 The web layer (nfl-webd) serves these local files only — live reads
 belong to the cron jobs, per the architecture rule.
 
-Integrated into tools/league_report.py (nightly --all-rosters and
-game-day --light runs both read the league home page, so logos stay
+Integrated into tools/league_report.py (every full --all-rosters run —
+nightly and game-day windows — reads the league home page, so logos stay
 fresh automatically). Standalone retry:
 
     python tools/logo_sync.py [--endpoint http://127.0.0.1:9222]

@@ -111,8 +111,9 @@ def main() -> int:
     parser.add_argument("--light", action="store_true",
                         help="game-day refresh: standings + scoreboard + matchup only "
                              "(no roster reads); --out merges so prior rosters survive")
-    parser.add_argument("--roster-delay", type=float, default=3.0, metavar="SECONDS",
-                        help="pause between per-team roster reads (default 3.0)")
+    parser.add_argument("--roster-delay", type=float, default=10.0, metavar="SECONDS",
+                        help="pause between per-team roster reads (default 10.0; "
+                             "pace the batch for Yahoo's WAF)")
     parser.add_argument("--endpoint", default="http://127.0.0.1:9222")
     parser.add_argument("--out", metavar="PATH",
                         help="also persist the report JSON to PATH (e.g. logs/league-report.json)")

@@ -11,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LEAGUE_OUTPUT = ("--out", "logs/league-report.json", "--audit", "logs/league-report.jsonl")
+FULL_ROSTER_ARGS = ("--all-rosters", "--roster-delay", "10", *LEAGUE_OUTPUT)
 
 
 def test_template_preserves_all_original_schedules_and_arguments():
@@ -37,9 +38,9 @@ def test_template_preserves_all_original_schedules_and_arguments():
         ("23 1 * * 1", ("team_operator.py", "--apply")),
         ("11 20 * * 3", ("team_operator.py", "--waiver-scan", "--refresh-data", "--jev", "5")),
         ("19 21 * * *", ("league_report.py", "--all-rosters", *LEAGUE_OUTPUT)),
-        ("5,35 8-13 * * 5", ("league_report.py", "--light", *LEAGUE_OUTPUT)),
-        ("5,35 2-13 * * 1", ("league_report.py", "--light", *LEAGUE_OUTPUT)),
-        ("5,35 8-13 * * 2", ("league_report.py", "--light", *LEAGUE_OUTPUT)),
+        ("5,35 8-13 * * 5", ("league_report.py", *FULL_ROSTER_ARGS)),
+        ("5,35 2-13 * * 1", ("league_report.py", *FULL_ROSTER_ARGS)),
+        ("5,35 8-13 * * 2", ("league_report.py", *FULL_ROSTER_ARGS)),
         ("37 9 * * 0", ("profile_backup.py",)),
     }
 
@@ -77,6 +78,7 @@ def run_launcher(root, *args, exit_code=0):
     ("team_operator.py", ("--waiver-scan", "--refresh-data", "--jev", "5"), "team-operator"),
     ("league_report.py", ("--all-rosters", *LEAGUE_OUTPUT), "league-report"),
     ("league_report.py", ("--light", *LEAGUE_OUTPUT), "league-report"),
+    ("league_report.py", FULL_ROSTER_ARGS, "league-report"),
     ("profile_backup.py", (), "profile-backup"),
     ("league_report.py", ("--out", "logs/path with spaces.json"), "league-report"),
 ])

@@ -47,12 +47,12 @@ const CRON_SCHEDULE: [(&str, &str, &str); 8] = [
     (
         "5,35 8-13 * * 2,5",
         "Tue/Fri 08:05–13:35 (MNF/TNF)",
-        "league_report.py --light — score refresh",
+        "league_report.py --all-rosters — score + lineup refresh (10s paced)",
     ),
     (
         "5,35 2-13 * * 1",
         "Mon 02:05–13:35 (Sun slate)",
-        "league_report.py --light — score refresh",
+        "league_report.py --all-rosters — score + lineup refresh (10s paced)",
     ),
     (
         "37 9 * * 0",
