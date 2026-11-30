@@ -388,7 +388,22 @@ async fn cron_page_lists_schedule_and_runs() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("47 23 * * 0"));
     assert!(html.contains("team_operator.py --apply"));
-    // Mirrors the real crontab — the Wed waiver job carries --jev 5.
+    // Every checked-in schedule must appear, with no extra/stale display rows.
+    let schedules: Vec<String> = include_str!("../../tools/crontab.template")
+        .lines()
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|line| {
+            line.split_whitespace()
+                .take(5)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    assert_eq!(html.matches("<tr><td><code>").count(), schedules.len());
+    for schedule in schedules {
+        assert!(html.contains(&schedule), "missing cron entry: {schedule}");
+    }
+    // The Wed waiver job still carries --jev 5.
     assert!(html.contains("11 20 * * 3"));
     assert!(html.contains("--waiver-scan --refresh-data --jev 5"));
 }

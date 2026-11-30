@@ -5,6 +5,8 @@
 
 <div class="card">
   <h2>Schedule (JST, host crontab)</h2>
+  <p class="muted">NFL entries from <code>tools/crontab.template</code>, launched
+    through <code>tools/cron.sh</code>. Unrelated host jobs are not shown.</p>
   <table>
     <tr><th>Entry</th><th>Fires</th><th>What it does</th></tr>
     {% for entry, fires, what in schedule %}

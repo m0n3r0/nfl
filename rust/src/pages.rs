@@ -15,10 +15,10 @@ use serde_json::{json, Map, Value};
 
 use crate::{artifacts, pins, AppState};
 
-/// The host crontab (docs/TEAM_OPERATOR.md is the authoritative runbook;
-/// mirrored here for the /cron page display only — update both). A Rust test
-/// pins the waiver job's --jev 5 so the display cannot silently drift.
-const CRON_SCHEDULE: [(&str, &str, &str); 9] = [
+/// Friendly display of tools/crontab.template (launching through tools/cron.sh).
+/// The cron-page test checks every schedule against the template; the web never
+/// shells out to crontab or runs a job.
+const CRON_SCHEDULE: [(&str, &str, &str); 8] = [
     (
         "24 8,20 * * *",
         "twice daily 08:24 / 20:24",
@@ -45,18 +45,13 @@ const CRON_SCHEDULE: [(&str, &str, &str); 9] = [
         "league_report.py --all-rosters --out --audit — league snapshot",
     ),
     (
-        "5,35 8-13 * * 5",
-        "Fri 08:05–13:35 (TNF)",
+        "5,35 8-13 * * 2,5",
+        "Tue/Fri 08:05–13:35 (MNF/TNF)",
         "league_report.py --light — score refresh",
     ),
     (
         "5,35 2-13 * * 1",
         "Mon 02:05–13:35 (Sun slate)",
-        "league_report.py --light — score refresh",
-    ),
-    (
-        "5,35 8-13 * * 2",
-        "Tue 08:05–13:35 (MNF)",
         "league_report.py --light — score refresh",
     ),
     (

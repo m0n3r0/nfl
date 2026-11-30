@@ -20,7 +20,7 @@ Slow/live-marked tests are deselected by default.
 | Live accuracy | `test_live_scoring`, `test_league_scoring`, `test_live_points` | **15/15 week-10 finals exact to 0.01** on real fixtures; 2pt/FG-tier/DEF edges; signature gating + reconciliation |
 | Yahoo contracts | `test_yahoo_team`, `test_yahoo_league`, `test_league_parse`, `test_yahoo_lineup`, `test_yahoo_waivers`, `test_yahoo_identity`, `test_yahoo_recommend`, `test_wire_scan` | identity fail-closed, locked-row parsing, exact-ID preconditions + read-back, no-POST-replay, WAF aborts, unique-name reconciliation |
 | Robots | `test_team_operator`, `test_league_report`, `test_team_analyzer`, `test_weekly_lineup`, `test_preflight`, `test_verify_relaunch`, `test_logo_sync`, `test_trade_check`, `test_jev` | pins-before-navigation, flock skip, waf_blocked status, atomic writes, merge keeps rosters, drill verdicts, fail-soft Jev |
-| Infra | `test_launchd_agents`, `test_pins`, `test_predictions_report`, `test_browser` | plist rendering/paths, pin parity + fail-closed, artifact shapes + JSON safety + fail-soft sections, profile backup/restore |
+| Infra | `test_cron`, `test_launchd_agents`, `test_pins`, `test_predictions_report`, `test_browser` | cron schedule/argument parity, launcher cwd/logs/exit status, plist rendering/paths, pin parity + fail-closed, artifact shapes + JSON safety + fail-soft sections, profile backup/restore |
 
 `conftest.py` provides the shared fixtures (fake CDP clients, fixture
 artifacts, tmp repo roots). The design rule: **a contract change must
@@ -71,8 +71,9 @@ paths):
 
 The retired `com.fdnation.backend` (Flask :5001) was removed with the
 Rust migration. Public HTTPS is `tailscale funnel --bg 5000` (tailscaled
-state, not a launchd agent). The 9 crontab jobs (operator runs, league reports,
-profile backup) are documented in the README's schedule table.
+state, not a launchd agent). The 8 crontab entries (operator runs, league reports,
+profile backup) live in `tools/crontab.template` and use the thin `tools/cron.sh`
+launcher; maintenance is documented in `docs/TEAM_OPERATOR.md`.
 
 ```mermaid
 flowchart TD

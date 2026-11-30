@@ -29,7 +29,7 @@ flowchart TB
     end
 
     subgraph ROBOTS["🤖 This Mac — cron + launchd"]
-        CRON["crontab: 9 jobs<br/>operator 2×/day · Sun/Mon lineup applies<br/>nightly snapshot · game-day refresh<br/>Wed waiver scan · Sun profile backup"]
+        CRON["crontab: 8 entries<br/>operator 2×/day · Sun/Mon lineup applies<br/>nightly snapshot · game-day refresh<br/>Wed waiver scan · Sun profile backup"]
         OPER["team_operator.py<br/>preflight → roster → projections<br/>→ monitor + lineup proposal<br/>--apply submits via CDP"]
         LEAG["league_report.py<br/>standings · scoreboard · all 10 rosters<br/>+ Yahoo Proj Pts + logo sync"]
         LIVE["live_points.py (launchd)<br/>10s change-gated ESPN poll<br/>Yahoo weights · drift check"]

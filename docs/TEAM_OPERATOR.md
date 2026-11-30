@@ -295,30 +295,44 @@ Bureau) publishes midweek stat corrections, typically by Thursday US — a
 Yahoo's corrected numbers (see README "Data source" for the full provenance
 chain).
 
-Suggested crontab (times are JST, the host's local zone). This block is
-**installed and live** on the host at `/Users/user/m0n3r0/nfl` (the repo
-moved there 2026-11-20; all 9 entries point at the new path). The launchd
-installer (`tools/install_launchd.py`) renders repo paths the same way.
-Realtime points are NOT a cron job — they run as the `com.fdnation.livepoints`
-launchd agent (`tools/live_points.py --loop`); install with
-`python tools/install_launchd.py --agent livepoints`:
+The NFL block lives in [`tools/crontab.template`](../tools/crontab.template):
+**8 entries**, using JST (the host's local zone). Tuesday and Friday's identical
+light-refresh entries share one `2,5` weekday field; every firing time and tool
+argument is unchanged from the previous nine-entry layout.
 
-```cron
-24 8,20 * * *  cd /path/to/nfl && .venv/bin/python tools/team_operator.py >> logs/team-operator-cron.log 2>&1
-47 23 * * 0    cd /path/to/nfl && .venv/bin/python tools/team_operator.py --apply >> logs/team-operator-cron.log 2>&1
-23 1 * * 1     cd /path/to/nfl && .venv/bin/python tools/team_operator.py --apply >> logs/team-operator-cron.log 2>&1
-11 20 * * 3    cd /path/to/nfl && .venv/bin/python tools/team_operator.py --waiver-scan --refresh-data --jev 5 >> logs/team-operator-cron.log 2>&1
-19 21 * * *    cd /path/to/nfl && .venv/bin/python tools/league_report.py --all-rosters --out logs/league-report.json --audit logs/league-report.jsonl >> logs/league-report-cron.log 2>&1
-5,35 8-13 * * 5  cd /path/to/nfl && .venv/bin/python tools/league_report.py --light --out logs/league-report.json --audit logs/league-report.jsonl >> logs/league-report-cron.log 2>&1
-5,35 2-13 * * 1  cd /path/to/nfl && .venv/bin/python tools/league_report.py --light --out logs/league-report.json --audit logs/league-report.jsonl >> logs/league-report-cron.log 2>&1
-5,35 8-13 * * 2  cd /path/to/nfl && .venv/bin/python tools/league_report.py --light --out logs/league-report.json --audit logs/league-report.jsonl >> logs/league-report-cron.log 2>&1
-37 9 * * 0     cd /path/to/nfl && .venv/bin/python tools/profile_backup.py >> logs/profile-backup-cron.log 2>&1
+[`tools/cron.sh`](../tools/cron.sh) is just a shell launcher: it finds the repo,
+changes to that directory, invokes `.venv/bin/python`, and appends stdout/stderr
+to the existing per-tool `logs/*-cron.log`. It accepts only `team_operator.py`,
+`league_report.py`, or `profile_backup.py` and forwards their arguments and exit
+status unchanged. Scheduling, flags (including `--apply`), and report output
+paths stay visible in ordinary crontab lines.
+
+To maintain the installed block:
+
+```bash
+crontab -l
+crontab -e
 ```
 
-The schedule above is mirrored in `rust/src/pages.rs::CRON_SCHEDULE` for the
-`/cron` page display — update BOTH when the crontab changes (the Rust
-constant is a display-only copy; the crontab is the source of truth). The
-Wed waiver job's `--jev 5` is pinned by a Rust test.
+Copy the template's `BEGIN FD NATION NFL` / `END FD NATION NFL` block into the
+existing crontab and replace `@REPO_ROOT@` with the absolute repo path (here,
+`/Users/user/m0n3r0/nfl`). On first migration, remove the old NFL entries so they
+do not run twice. **Preserve all unrelated entries; do not install this template
+as the entire user crontab.** After moving the repo, only the `NFL_CRON` path
+needs changing. Read back with `crontab -l` after editing.
+
+On this host, non-interactive `crontab <file>` / `crontab -` installs can hang.
+If a write times out, verify that the old table is intact and finish the edit
+with `crontab -e` from your terminal; do not treat a timeout as an installation.
+
+The `/cron` page keeps a friendly display copy in
+`rust/src/pages.rs::CRON_SCHEDULE`; its test checks every expression against the
+template and pins the waiver job's `--jev 5`. Update the template, installed
+block, and display together when changing schedules.
+
+Realtime points are NOT a cron job — they run as the `com.fdnation.livepoints`
+launchd agent (`tools/live_points.py --loop`); install with
+`python tools/install_launchd.py --agent livepoints`.
 
 - twice daily (08:24 / 20:24): monitor + report; catches injury/lineup news.
 - Sunday 23:47 (= Sunday ~10:47 ET): `--apply` safety net — cron has no

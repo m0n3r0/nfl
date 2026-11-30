@@ -40,7 +40,7 @@ nfl-webd serves all of it as millisecond file reads.
 flowchart LR
     subgraph ENTRY["🩵 Entry points"]
         CLI["cli.py<br/>manual analytics commands"]
-        CRON["crontab<br/>9 scheduled jobs"]
+        CRON["crontab<br/>8 entries · tools/cron.sh"]
         LAUNCHD["launchd agents<br/>web · livepoints · predreport<br/>browser"]
     end
 
