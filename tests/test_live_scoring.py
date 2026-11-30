@@ -150,6 +150,43 @@ def test_def_safety_block_and_return_td(scoring):
     assert def_points("A", g, scoring) == 10.0
 
 
+def test_def_sacks_use_opponent_team_stat_when_player_boxscore_omits_them(scoring):
+    """Week-12 CHI@DET: ESPN lists 0 sacks for every Bears player, but DET's
+    team line is 1-10 and Yahoo credits CHI with 1 sack (PA 33 -> -1,
+    INT 1 -> +2, sack 1 -> +1 = 2.00). Never ship the 1.00 again."""
+    players = {"defender": {"display": "Defender", "team": "A", "cats": {
+        "defensive": {"SACKS": "0"}, "interceptions": {"INT": "1"}}}}
+    plays = [
+        {"type": {"text": "Rushing Touchdown"}, "text": "TD",
+         "team": {"abbreviation": "B"}, "awayScore": 0, "homeScore": 10},
+        {"type": {"text": "Rushing Touchdown"}, "text": "TD",
+         "team": {"abbreviation": "A"}, "awayScore": 10, "homeScore": 10},
+        {"type": {"text": "Safety"}, "text": "Safety",
+         "team": {"abbreviation": "B"}, "awayScore": 10, "homeScore": 12},
+    ]
+    g = _game(players=players, scores={"A": 39, "B": 35}, plays=plays,
+              team_stats={"B": {"sacksYardsLost": "1-10", "fumblesLost": "0"}})
+    assert defensive_points_allowed("A", g) == 33
+    assert def_points("A", g, scoring) == 2.0
+
+
+def test_def_team_sack_stat_overrides_player_sum(scoring):
+    players = {"defender": {"display": "Defender", "team": "A", "cats": {
+        "defensive": {"SACKS": "2"}}}}
+    g = _game(players=players, team_stats={"B": {"sacksYardsLost": "3-20"}},
+              scores={"A": 10, "B": 6})
+    # 3 sacks (team stat) -> 3, not the 2 summed from the player row.
+    assert def_points("A", g, scoring) == 10.0
+
+
+def test_def_malformed_team_sack_stat_falls_back_to_players(scoring):
+    players = {"defender": {"display": "Defender", "team": "A", "cats": {
+        "defensive": {"SACKS": "2"}}}}
+    g = _game(players=players, team_stats={"B": {"sacksYardsLost": "n/a"}},
+              scores={"A": 10, "B": 6})
+    assert def_points("A", g, scoring) == 9.0
+
+
 def test_def_fumble_recovery_and_int(scoring):
     players = {"defender": {"display": "Defender", "team": "A", "cats": {
         "defensive": {"SACKS": "2"}, "interceptions": {"INT": "1"}}}}

@@ -367,7 +367,9 @@ tricky bits the boxscore doesn't carry directly.
 - `kicker_points` / `fg_tier_points` — FG **distance tiers from scoring
   plays** (the boxscore lacks distances) + XPs.
 - `def_points` — team DEF/ST: points-allowed tiers, sacks, INTs, fumble
-  recoveries, safeties, blocked kicks, return TDs.
+  recoveries, safeties, blocked kicks, return TDs. Sacks use the opponent's
+  team `sacksYardsLost` (ESPN's per-player boxscore can omit them; Yahoo
+  credits the team total), falling back to the player sum.
 - `play_extras` — attributes scoring-play events the boxscore misses
   (2-point conversions hide in TD-play parentheticals).
 - `compute_game(summary)` — `{norm_name | "DEF:<abbr>": points}`.

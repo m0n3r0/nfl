@@ -183,12 +183,25 @@ def defensive_points_allowed(abbr: str, game: dict) -> int:
     return max(int(raw - excluded), 0)
 
 
+def _team_sacks(value: object) -> int | None:
+    """Parse ESPN's team `sacksYardsLost` (e.g. "1-10") into a sack count."""
+    if value is None:
+        return None
+    head = str(value).split("-", 1)[0].strip()
+    try:
+        return int(head)
+    except ValueError:
+        return None
+
+
 def def_points(abbr: str, game: dict, scoring: dict) -> float:
     """Team DEF/ST points: boxscore aggregates + scoring-play events.
 
-    Sacks/INTs come from the defensive stat lines; fumble recoveries equal
-    the opponent's lost fumbles; TDs/safeties/blocks from scoringPlays (the
-    authoritative event list — avoids double counting stat-column TDs).
+    Sacks/INTs come from the defensive stat lines, except that sacks are
+    read from the opponent's team-level `sacksYardsLost`: ESPN sometimes
+    omits them from every player row (week-12 CHI@DET) while Yahoo scores
+    the team total. INTs/fumble recoveries/TDs/safeties/blocks come from the
+    authoritative event/stat sources — avoid double counting stat-column TDs.
     Return TDs count for the DEF unit regardless of who returned them.
     Points allowed EXCLUDES opponent DEF/ST scores (pick-sixes, return TDs,
     safeties) per Yahoo — see defensive_points_allowed.
@@ -205,6 +218,15 @@ def def_points(abbr: str, game: dict, scoring: dict) -> float:
         ints += _cat(p["cats"], "interceptions", "INT")
         ret_td += (_cat(p["cats"], "kickReturns", "TD")
                    + _cat(p["cats"], "puntReturns", "TD"))
+    if opp:
+        # ESPN's per-player defensive boxscore can omit sacks entirely:
+        # week-12 CHI@DET shows 0 for every Bears player while DET's team
+        # line is 1-10 and Yahoo credits the sack. The opponent's team stat
+        # is the aggregate Yahoo scores off; fall back to the player sum
+        # for fixtures that lack it.
+        team_sacks = _team_sacks(game["team_stats"].get(opp, {}).get("sacksYardsLost"))
+        if team_sacks is not None:
+            sacks = float(team_sacks)
     pts += sacks * d["sack"] + ints * d["interception"] + ret_td * d["return_td"]
     if opp:
         fum_lost = _num(game["team_stats"].get(opp, {}).get("fumblesLost", "0"))
