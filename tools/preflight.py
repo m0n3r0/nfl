@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -45,9 +46,31 @@ def _probe_flags(probe: dict | None) -> dict:
             "auth": bool(not denied and probe.get("status") == 200 and probe.get("doge"))}
 
 
+def _team_matches(endpoint: str) -> list:
+    """Page targets currently sitting on the exact authorized team route."""
+    return [target for target in list_targets(endpoint) if is_team_target(target)]
+
+
+def _wait_for_team_tab(endpoint: str, timeout: float = 12) -> list:
+    """Let a freshly launched browser's startup tab reach the team route.
+
+    ensure_browser() returns as soon as CDP answers, which can be before the
+    command-line startup tab navigates off about:blank. Opening a tab in that
+    window leaves two exact matches once the first one loads; find_team_target()
+    then fails closed on the ambiguity. Polling first keeps preflight from
+    manufacturing the duplicate it is supposed to avoid, and also gives a tab
+    mid-drift a chance to come back on its own.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        matches = _team_matches(endpoint)
+        if matches or time.monotonic() >= deadline:
+            return matches
+        time.sleep(0.25)
+
+
 def _wait_ready(client: CdpClient, timeout: float = 15) -> bool:
     """Wait until the tab has committed exactly the authorized team route."""
-    import time
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -83,10 +106,14 @@ def preflight(endpoint: str = DEFAULT_ENDPOINT, url: str = DEFAULT_URL) -> dict:
     if not report["cdp"]:
         return report
 
-    targets = list_targets(endpoint)
-    if any(is_team_target(t) for t in targets):
+    matches = _wait_for_team_tab(endpoint)
+    if matches:
         report["team_tab"] = True
-        target = next(t for t in targets if is_team_target(t))
+        if len(matches) > 1:
+            # Never add a third tab to an already ambiguous state; the
+            # downstream find_team_target() still fails closed on 2+ matches.
+            report["team_tab_ambiguous"] = True
+        target = matches[0]
     else:
         target_id = _new_tab(endpoint, url)
         refreshed = {t.id: t for t in list_targets(endpoint)}
