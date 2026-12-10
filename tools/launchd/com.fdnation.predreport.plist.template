@@ -18,6 +18,7 @@
   <array>
     <string>@REPO_ROOT@/.venv/bin/python</string>
     <string>@REPO_ROOT@/tools/predictions_report.py</string>
+    <string>--refresh</string>
   </array>
   <key>WorkingDirectory</key><string>@REPO_ROOT@</string>
   <key>RunAtLoad</key><true/>

@@ -39,6 +39,41 @@
   .notice { background: #2a2118; border: 1px solid #5c4526; border-radius: 6px; padding: 8px 12px; font-size: 13px; color: #e8c98a; }
   .bar { height: 6px; background: #1d2b3a; border-radius: 3px; overflow: hidden; }
   .bar > span { display: block; height: 100%; background: #5fd38a; }
+  /* Pro analytics layout primitives */
+  .page-head { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px;
+               border-bottom: 1px solid #1f2d3b; padding-bottom: 12px; margin-bottom: 16px; }
+  .page-head h1 { margin: 0; font-size: 24px; letter-spacing: -.01em; }
+  .page-sub { color: #8799ab; font-size: 13px; margin: 4px 0 0; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 14px 0; }
+  .kpi { background: linear-gradient(180deg,#162230,#121c27); border: 1px solid #243547; border-radius: 10px; padding: 14px 16px; }
+  .kpi.accent { border-color: #3f7c54; background: linear-gradient(180deg,#152a1e,#111d18); }
+  .kpi.blue { border-color: #355e8a; background: linear-gradient(180deg,#152436,#111a26); }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: #7f94a8; font-weight: 700; }
+  .kpi-val { font-size: 22px; font-weight: 800; margin-top: 5px; color: #fff; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 12px; color: #9ab0c4; margin-top: 4px; }
+  .section-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+  .section-bar h2 { margin: 0; }
+  .toolbar { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn, button { background: #1e334a; color: #e6f0ff; border: 1px solid #355678; border-radius: 6px;
+                 padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .btn:hover, button:hover { background: #27425f; color: #fff; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+  .badge-easy { background: #13311f; color: #5fd38a; border: 1px solid #215736; }
+  .badge-avg { background: #1c2836; color: #9fb4c9; border: 1px solid #2d4054; }
+  .badge-tough { background: #361919; color: #e88383; border: 1px solid #5c2a2a; }
+  .badge-pos-QB { background: #2d1b2e; color: #e091f0; border: 1px solid #542d57; }
+  .badge-pos-RB { background: #133126; color: #5fd39b; border: 1px solid #215743; }
+  .badge-pos-WR { background: #15283d; color: #6db3ff; border: 1px solid #25486e; }
+  .badge-pos-TE { background: #332714; color: #f0b865; border: 1px solid #5c4622; }
+  .num { font-variant-numeric: tabular-nums; }
+  .pos-num { color: #5fd38a; font-variant-numeric: tabular-nums; }
+  .neg-num { color: #e88383; font-variant-numeric: tabular-nums; }
+  .table-wrap { overflow-x: auto; }
+  .split-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #1d2b3a; margin-top: 6px; }
+  .split-a { background: #4da3ff; height: 100%; }
+  .split-b { background: #5fd38a; height: 100%; }
+  .opp-chip { display: inline-block; font-size: 11px; padding: 2px 6px; border-radius: 4px;
+              background: #141f2b; border: 1px solid #26384a; color: #b8cde0; margin: 1px 2px; white-space: nowrap; }
 </style>
 </head>
 <body>

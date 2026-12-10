@@ -45,10 +45,27 @@ def fake_engine(monkeypatch):
     })
     monkeypatch.setattr(pr.model, "train_and_persist", lambda: {"n_train": 1000})
     monkeypatch.setattr(pr.model, "predict_2026", lambda week=None: pd.DataFrame({
-        "week": [1], "home_team": ["BUF"], "away_team": ["KC"],
+        "week": [1], "gameday": ["2026-09-10"], "home_team": ["BUF"], "away_team": ["KC"],
         "home_win_prob": [0.62], "epa_diff": [0.08], "spread": [None],
-        "model": ["no_spread"],
+        "model": ["no_spread"], "played": [True], "home_score": [27], "away_score": [20],
+        "correct": [True],
     }))
+    monkeypatch.setattr(pr.playoffs, "predict_big_game", lambda **kwargs: {
+        "season": 2026, "as_of_week": 13, "games_played": 193, "games_remaining": 79,
+        "n_sims": 5000, "model_variant": "calibrated_no_spread_neutral",
+        "predicted_winner": {"team": "SF", "name": "San Francisco 49ers", "record": "11-1",
+                             "win_big_game_pct": 23.6, "make_big_game_pct": 42.7},
+        "afc_favorite": {"team": "BUF", "name": "Buffalo Bills", "record": "10-2",
+                         "win_big_game_pct": 13.7, "make_big_game_pct": 26.4},
+        "nfc_favorite": {"team": "SF", "name": "San Francisco 49ers", "record": "11-1",
+                         "win_big_game_pct": 23.6, "make_big_game_pct": 42.7},
+        "projected_matchup": {"afc_team": "BUF", "afc_name": "Buffalo Bills", "afc_record": "10-2",
+                              "nfc_team": "SF", "nfc_name": "San Francisco 49ers", "nfc_record": "11-1",
+                              "matchup_pct": 11.1, "afc_win_prob": 45.2, "nfc_win_prob": 54.8,
+                              "favored": "SF", "favored_name": "San Francisco 49ers"},
+        "top_matchups": [],
+        "teams": [],
+    })
 
     def ratings(season, week, refresh=False):
         if season == 2022 and week == 1:
@@ -139,3 +156,6 @@ def test_predictions_null_spread_stays_null(tmp_path, fake_engine):
     p = json.loads((tmp_path / "predictions.json").read_text())
     assert p["predictions"][0]["spread"] is None
     assert p["weeks"] == list(range(1, 19))
+    assert p["big_game"]["predicted_winner"]["team"] == "SF"
+    assert p["season_summary"]["model_correct"] == 1
+    assert p["season_summary"]["model_accuracy"] == 1.0

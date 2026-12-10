@@ -1,30 +1,93 @@
 {% extends "layout.html" %}
-{% block title %}Team Ratings {{ season }}{% endblock %}
+{% block title %}Team Efficiency Ratings — {{ season }} Week {{ week }}{% endblock %}
 {% block body %}
-<h1>Team Efficiency Ratings</h1>
-<form method="get" style="margin:12px 0">
-  <select name="season">
-    {% for s in seasons %}<option value="{{ s }}" {% if s==season %}selected{% endif %}>{{ s }}</option>{% endfor %}
-  </select>
-  <select name="week">
-    {% for w in range(1,19) %}<option value="{{ w }}" {% if w==week %}selected{% endif %}>as-of wk {{ w }}</option>{% endfor %}
-  </select>
-  <button type="submit">Go</button>
-</form>
-<p class="muted">As-of-week ratings use only prior games that season (no future leakage). Week 1 uses the prior completed season. Higher EPA/play = better.</p>
-{% if notice %}<p class="notice"><b>No data:</b> {{ notice }}</p>{% endif %}
-<table>
-  <tr><th>Team</th><th>Off EPA/play</th><th>Def EPA/play (allowed)</th><th>Red-zone TD%</th><th>3rd-down EPA/play</th><th>Pass EPA/play</th><th>Rush EPA/play</th></tr>
-  {% for r in ratings %}
-  <tr>
-    <td><b>{{ r.team }}</b></td>
-    <td>{{ r.off_epa_per_play }}</td>
-    <td>{{ r.def_epa_allowed_per_play }}</td>
-    <td>{{ r.off_rz_td_rate }}</td>
-    <td>{{ r.off_3d_epa_per_play }}</td>
-    <td>{{ r.off_pass_epa_pp }}</td>
-    <td>{{ r.off_rush_epa_pp }}</td>
-  </tr>
-  {% endfor %}
-</table>
+<div class="page-head">
+  <div>
+    <h1>Team Efficiency Ratings</h1>
+    <p class="page-sub">
+      As-of-week EPA ratings powering the win-probability model &amp; Big Game simulator.
+      Uses only prior games in {{ season }} (no future leakage); Week 1 uses the prior completed season.
+    </p>
+  </div>
+  <form method="get" class="toolbar">
+    <select name="season">
+      {% for s in seasons %}<option value="{{ s }}" {% if s==season %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+    <select name="week">
+      {% for w in range(1,19) %}<option value="{{ w }}" {% if w==week %}selected{% endif %}>As-of Wk {{ w }}</option>{% endfor %}
+    </select>
+    <button type="submit">Apply</button>
+  </form>
+</div>
+
+{% if notice %}
+<p class="notice"><b>No data:</b> {{ notice }}</p>
+{% endif %}
+
+{% if ratings %}
+<div class="kpi-grid">
+  {% if best_net and best_net.team %}
+  <div class="kpi accent">
+    <div class="kpi-label">#1 Overall (Net EPA/play)</div>
+    <div class="kpi-val">{{ best_net.team }}</div>
+    <div class="kpi-sub">
+      {% if best_net.net_epa_per_play is not none %}Net {{ best_net.net_epa_per_play }} · {% endif %}
+      Off {{ best_net.off_epa_per_play }} · Def {{ best_net.def_epa_allowed_per_play }}
+    </div>
+  </div>
+  {% endif %}
+  {% if best_off and best_off.team %}
+  <div class="kpi blue">
+    <div class="kpi-label">#1 Offense (Off EPA/play)</div>
+    <div class="kpi-val">{{ best_off.team }} · {{ best_off.off_epa_per_play }}</div>
+    <div class="kpi-sub">3rd down {{ best_off.off_3d_epa_per_play }} · RZ TD {{ (best_off.off_rz_td_rate * 100)|round(1) if best_off.off_rz_td_rate is not none else "—" }}%</div>
+  </div>
+  {% endif %}
+  {% if best_def and best_def.team %}
+  <div class="kpi">
+    <div class="kpi-label">#1 Defense (Def EPA Allowed)</div>
+    <div class="kpi-val">{{ best_def.team }} · {{ best_def.def_epa_allowed_per_play }}</div>
+    <div class="kpi-sub">Lower defensive EPA allowed = stingier defense</div>
+  </div>
+  {% endif %}
+  <div class="kpi">
+    <div class="kpi-label">Snapshot Scope</div>
+    <div class="kpi-val">{{ season }} · As-of Wk {{ week }}</div>
+    <div class="kpi-sub">{{ ratings|length }} teams rated · Sorted by Net EPA</div>
+  </div>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <tr>
+      <th>#</th><th>Team</th><th>Net EPA/play</th><th>Off EPA/play</th><th>Def EPA Allowed</th>
+      <th>Red-Zone TD%</th><th>3rd-Down EPA</th><th>Pass EPA/play</th><th>Rush EPA/play</th><th>Strategy</th>
+    </tr>
+    {% for r in ratings %}
+    <tr>
+      <td class="muted num">{{ loop.index }}</td>
+      <td><b>{{ r.team }}</b></td>
+      <td class="{% if r.net_epa_per_play is not none and r.net_epa_per_play > 0 %}pos-num{% elif r.net_epa_per_play is not none and r.net_epa_per_play < 0 %}neg-num{% else %}num{% endif %}">
+        <b>{{ r.net_epa_per_play if r.net_epa_per_play is not none else "—" }}</b>
+      </td>
+      <td class="{% if r.off_epa_per_play > 0 %}pos-num{% elif r.off_epa_per_play < 0 %}neg-num{% else %}num{% endif %}">
+        {{ r.off_epa_per_play }}
+      </td>
+      <td class="{% if r.def_epa_allowed_per_play < 0 %}pos-num{% elif r.def_epa_allowed_per_play > 0 %}neg-num{% else %}num{% endif %}">
+        {{ r.def_epa_allowed_per_play }}
+      </td>
+      <td class="num">
+        {% if r.off_rz_td_rate is not none %}{{ (r.off_rz_td_rate * 100)|round(1) }}%{% else %}—{% endif %}
+      </td>
+      <td class="{% if r.off_3d_epa_per_play is not none and r.off_3d_epa_per_play > 0 %}pos-num{% elif r.off_3d_epa_per_play is not none and r.off_3d_epa_per_play < 0 %}neg-num{% else %}num{% endif %}">
+        {{ r.off_3d_epa_per_play }}
+      </td>
+      <td class="num">{{ r.off_pass_epa_pp if r.off_pass_epa_pp is not none else "—" }}</td>
+      <td class="num">{{ r.off_rush_epa_pp if r.off_rush_epa_pp is not none else "—" }}</td>
+      <td><a href="/strategy?team={{ r.team }}&amp;season={{ season }}">Splits →</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
 {% endblock %}

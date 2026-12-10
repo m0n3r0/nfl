@@ -1230,6 +1230,77 @@ async fn predictions_tolerate_null_probability() {
 }
 
 #[tokio::test]
+async fn predictions_and_dashboard_render_big_game_and_recent_results() {
+    let tmp = tempfile_dir();
+    let root = fixture_root(&tmp);
+    web_fixtures(&root);
+    let preds = json!({
+        "season": 2026, "weeks": [1, 13],
+        "season_summary": {"games_total": 2, "games_played": 1, "games_decided": 1,
+                           "model_correct": 1, "model_accuracy": 1.0},
+        "big_game": {
+            "season": 2026, "as_of_week": 13, "games_played": 193, "games_remaining": 79,
+            "n_sims": 5000,
+            "predicted_winner": {"team": "SF", "name": "San Francisco 49ers", "record": "11-1",
+                                 "win_big_game_pct": 23.6, "make_big_game_pct": 42.7},
+            "afc_favorite": {"team": "BUF", "name": "Buffalo Bills", "record": "10-2",
+                             "win_big_game_pct": 13.7, "make_big_game_pct": 26.4},
+            "nfc_favorite": {"team": "SF", "name": "San Francisco 49ers", "record": "11-1",
+                             "win_big_game_pct": 23.6, "make_big_game_pct": 42.7},
+            "projected_matchup": {"afc_team": "BUF", "afc_record": "10-2",
+                                  "nfc_team": "SF", "nfc_record": "11-1",
+                                  "matchup_pct": 11.1, "afc_win_prob": 45.2, "nfc_win_prob": 54.8,
+                                  "favored": "SF"},
+            "top_matchups": [{"afc_team": "BUF", "afc_record": "10-2", "nfc_team": "SF",
+                              "nfc_record": "11-1", "matchup_pct": 11.1,
+                              "afc_win_prob": 45.2, "nfc_win_prob": 54.8, "favored": "SF"}],
+            "teams": [
+                {"team": "SF", "name": "San Francisco 49ers", "conference": "NFC", "division": "West",
+                 "record": "11-1", "streak": "W5", "point_diff": 123, "net_epa": 0.22,
+                 "make_playoffs_pct": 100.0, "make_big_game_pct": 42.7, "win_big_game_pct": 23.6,
+                 "recent_games": [{"week": 13, "gameday": "2026-12-06", "opponent": "NYG",
+                                   "home_away": "@", "team_score": 33, "opp_score": 23, "result": "W"}]},
+                {"team": "BUF", "name": "Buffalo Bills", "conference": "AFC", "division": "East",
+                 "record": "10-2", "streak": "L1", "point_diff": 106, "net_epa": 0.125,
+                 "make_playoffs_pct": 100.0, "make_big_game_pct": 26.4, "win_big_game_pct": 13.7,
+                 "recent_games": [{"week": 13, "gameday": "2026-12-06", "opponent": "NE",
+                                   "home_away": "@", "team_score": 24, "opp_score": 26, "result": "L"}]}
+            ]
+        },
+        "predictions": [
+            {"week": 13, "home_team": "NYG", "away_team": "SF", "home_win_prob": 0.31,
+             "epa_diff": -0.18, "spread": -6.5, "model": "with_spread",
+             "played": true, "home_score": 23, "away_score": 33, "correct": true}
+        ]
+    });
+    std::fs::write(root.join("data/web/predictions.json"), preds.to_string()).unwrap();
+    let app = router(cfg(&root));
+
+    let (status, html) = get_body(app.clone(), "/predictions").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("San Francisco 49ers") && html.contains("23.6%"));
+    assert!(html.contains("W13 W 33-23 @ NYG"));
+    assert!(html.contains("23–33") && html.contains("Hit"));
+
+    // Conference filter shows only AFC teams in the standings table
+    let (status, html) = get_body(app.clone(), "/predictions?conf=AFC").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("W13 L 24-26 @ NE"));
+    assert!(!html.contains("W13 W 33-23 @ NYG"));
+
+    // Dashboard picks up big_game from predictions.json
+    let (status, html) = get_body(app.clone(), "/dashboard").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("2026 Big Game Forecast") && html.contains("San Francisco 49ers"));
+
+    // /api/big-game returns the JSON payload
+    let (status, body) = get_body(app, "/api/big-game").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["predicted_winner"]["team"], "SF");
+}
+
+#[tokio::test]
 async fn dashboard_tolerates_partial_artifact() {
     // Schema drift / a hand-truncated artifact: minijinja errors on attribute
     // access OF an undefined `backtest` — the card must be skipped, not 500.

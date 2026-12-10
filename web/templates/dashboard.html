@@ -1,36 +1,121 @@
 {% extends "layout.html" %}
 {% block title %}NFL Toolkit — {{ season }} Dashboard{% endblock %}
 {% block body %}
-<h1>{{ season }} Fantasy &amp; Win-Prediction Dashboard</h1>
-<p class="muted">Stats season: {{ stats_season }}. Projections use 2022–{{ stats_season }} history + 2026 role + SOS. Model trained on play-by-play (2022–2025).</p>
+<div class="page-head">
+  <div>
+    <h1>{{ season }} Model Health &amp; Fantasy Dashboard</h1>
+    <p class="page-sub">
+      Stats season {{ stats_season }} · Projections use 2022–{{ stats_season }} history + {{ season }} role + SOS ·
+      Win model trained on leakage-safe play-by-play ({% if pbp_seasons %}{{ pbp_seasons[0] }}–{{ pbp_seasons[-1] }}{% else %}2022–{{ stats_season }}{% endif %})
+    </p>
+  </div>
+  <div class="toolbar">
+    <a class="btn" href="/predictions">Big Game &amp; Win Odds</a>
+    <a class="btn" href="/ratings">Team Ratings</a>
+    <a class="btn" href="/sos">Schedule (SOS)</a>
+  </div>
+</div>
 
-{% if backtest and backtest.model_no_spread and backtest.model_with_spread %}
-<div class="card">
-  <h2 style="margin-top:0">Win-probability model — honest evaluation</h2>
-  <p>Train 2022–23, test 2024–25 (n={{ backtest.n_test }}). Leakage-safe PBP features.</p>
-  <table>
-    <tr><th>Model</th><th>Accuracy</th><th>Log-loss</th><th>Brier</th></tr>
-    <tr><td>Our model (no spread)</td><td>{{ backtest.model_no_spread.accuracy }}</td><td>{{ backtest.model_no_spread.log_loss }}</td><td>{{ backtest.model_no_spread.brier }}</td></tr>
-    <tr><td>Our model (+ spread)</td><td>{{ backtest.model_with_spread.accuracy }}</td><td>{{ backtest.model_with_spread.log_loss }}</td><td>{{ backtest.model_with_spread.brier }}</td></tr>
-    <tr><td>Vegas-favorite baseline</td><td>{{ backtest.vegas }}</td><td class="muted">—</td><td class="muted">—</td></tr>
-  </table>
-  <p>Time-series CV mean accuracy: <b>{{ backtest.cv_mean }}</b>
-     (folds: {% for f in backtest.cv_folds %}{{ f.test_season }}={{ f.accuracy }}{% if not loop.last %}, {% endif %}{% endfor %})</p>
-  <p class="muted">EPA features alone beat a coin flip (~61%); the spread closes most of the rest of the gap.
-  Beating the closing spread is genuinely hard — reported honestly, not overstated. Analytical tool, not betting.</p>
+{% if big_game and big_game.predicted_winner %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-color:#2f5940">
+  <div>
+    <span class="pill" style="margin-right:8px">{{ season }} Big Game Forecast · Wk {{ big_game.as_of_week }}</span>
+    Favorite: <b class="win">{{ big_game.predicted_winner.team }} ({{ big_game.predicted_winner.name }})</b>
+    <b>{{ big_game.predicted_winner.win_big_game_pct }}%</b>
+    {% if big_game.projected_matchup %}
+    · Projected Final: <b>{{ big_game.projected_matchup.afc_team }} vs {{ big_game.projected_matchup.nfc_team }}</b>
+    {% endif %}
+    {% if big_game.preseason and big_game.preseason.predicted_winner %}
+    <span class="muted"> · Preseason #1: {{ big_game.preseason.predicted_winner.team }} ({{ big_game.preseason.predicted_winner.win_big_game_pct }}%)</span>
+    {% endif %}
+  </div>
+  <a class="btn" href="/predictions">Open Full Big Game &amp; Preseason Comparison →</a>
 </div>
 {% endif %}
 
-<h2>Top 2026 PPR projections</h2>
-<table>
-  <tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>Proj/G</th><th>Proj Total</th></tr>
-  {% for p in projections %}
-  <tr>
-    <td>{{ p.rank }}</td>
-    <td><a href="/player/{{ p.player_id }}">{{ p.player_display_name }}</a></td>
-    <td>{{ p.position }}</td><td>{{ p.last_team }}</td>
-    <td>{{ p.proj_ppg }}</td><td>{{ p.proj_total }}</td>
-  </tr>
-  {% endfor %}
-</table>
+{% if backtest and backtest.model_no_spread and backtest.model_with_spread %}
+<div class="kpi-grid">
+  <div class="kpi accent">
+    <div class="kpi-label">Model Accuracy (+ Spread)</div>
+    <div class="kpi-val">{{ (backtest.model_with_spread.accuracy * 100)|round(1) }}%</div>
+    <div class="kpi-sub">Log-loss {{ backtest.model_with_spread.log_loss }} · Brier {{ backtest.model_with_spread.brier }}</div>
+  </div>
+  <div class="kpi blue">
+    <div class="kpi-label">Vegas-Favorite Baseline</div>
+    <div class="kpi-val">{{ (backtest.vegas * 100)|round(1) }}%</div>
+    <div class="kpi-sub">Closing-line favorite benchmark (n={{ backtest.n_test }} games)</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">EPA-Only Model (No Spread)</div>
+    <div class="kpi-val">{{ (backtest.model_no_spread.accuracy * 100)|round(1) }}%</div>
+    <div class="kpi-sub">Pure PBP efficiency + rest · Powers Big Game sims</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Time-Series CV Mean</div>
+    <div class="kpi-val">{{ (backtest.cv_mean * 100)|round(1) }}%</div>
+    <div class="kpi-sub">Expanding-window seasonal cross-validation</div>
+  </div>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Win-Probability Model — Honest Evaluation</h2>
+  <p class="muted" style="margin-top:4px">
+    Strict time split: Train {% if backtest.train_seasons %}{{ backtest.train_seasons[0] }}–{{ backtest.train_seasons[-1] }}{% else %}prior seasons{% endif %},
+    Test {% if backtest.test_seasons %}{{ backtest.test_seasons[0] }}–{{ backtest.test_seasons[-1] }}{% else %}latest seasons{% endif %}
+    (n={{ backtest.n_test }} games). Leakage-safe as-of PBP efficiency features.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Model Variant</th><th>Accuracy</th><th>Visual</th><th>Log-loss</th><th>Brier</th></tr>
+      <tr>
+        <td><b>Our model (EPA + rest only)</b></td>
+        <td class="num">{{ backtest.model_no_spread.accuracy }}</td>
+        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.model_no_spread.accuracy*100)|round }}%"></span></div></td>
+        <td class="num">{{ backtest.model_no_spread.log_loss }}</td>
+        <td class="num">{{ backtest.model_no_spread.brier }}</td>
+      </tr>
+      <tr>
+        <td><b>Our model (+ Vegas spread)</b></td>
+        <td class="num"><b>{{ backtest.model_with_spread.accuracy }}</b></td>
+        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.model_with_spread.accuracy*100)|round }}%"></span></div></td>
+        <td class="num">{{ backtest.model_with_spread.log_loss }}</td>
+        <td class="num">{{ backtest.model_with_spread.brier }}</td>
+      </tr>
+      <tr>
+        <td>Vegas-favorite baseline</td>
+        <td class="num">{{ backtest.vegas }}</td>
+        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.vegas*100)|round }}%; background:#5aa9ff"></span></div></td>
+        <td class="muted">—</td>
+        <td class="muted">—</td>
+      </tr>
+    </table>
+  </div>
+  <p style="margin-top:12px">
+    Time-series CV mean: <b>{{ backtest.cv_mean }}</b>
+    {% for f in backtest.cv_folds %}
+      <span class="pill" style="margin-left:4px">{{ f.test_season }}={{ f.accuracy }}</span>
+    {% endfor %}
+  </p>
+  <p class="muted" style="margin-bottom:0">EPA features alone beat a coin flip (~61%); adding the spread closes the gap to Vegas. Analytical tool, not betting.</p>
+</div>
+{% endif %}
+
+<div class="section-bar">
+  <h2>Top {{ season }} Fantasy Projections</h2>
+  <a href="/players">Browse full player board →</a>
+</div>
+<div class="table-wrap">
+  <table>
+    <tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>Proj / G</th><th>Proj Total</th></tr>
+    {% for p in projections %}
+    <tr>
+      <td class="muted num">{{ p.rank }}</td>
+      <td><a href="/player/{{ p.player_id }}"><b>{{ p.player_display_name }}</b></a></td>
+      <td><span class="badge badge-pos-{{ p.position }}">{{ p.position }}</span></td>
+      <td><b>{{ p.last_team }}</b></td>
+      <td class="num"><b>{{ p.proj_ppg }}</b></td>
+      <td class="num">{{ p.proj_total }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
 {% endblock %}

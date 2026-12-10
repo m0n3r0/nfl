@@ -127,6 +127,7 @@ pub fn router(cfg: Config) -> Router {
         .route("/strategy", get(analytics::strategy))
         .route("/sos", get(analytics::sos))
         .route("/api/predictions", get(analytics::api_predictions))
+        .route("/api/big-game", get(analytics::api_big_game))
         .route("/api/modelcard", get(analytics::api_modelcard))
         .fallback(not_found)
         .with_state(st)

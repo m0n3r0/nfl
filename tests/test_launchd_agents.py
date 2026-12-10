@@ -35,9 +35,10 @@ def test_predreport_template_renders_calendar_producer():
     plist = install_launchd.render("predreport")
     assert plist["Label"] == "com.fdnation.predreport"
     assert plist["RunAtLoad"] is True
-    python, script = plist["ProgramArguments"]
+    python, script, flag = plist["ProgramArguments"]
     assert python.endswith(".venv/bin/python")
     assert script.endswith("tools/predictions_report.py")
+    assert flag == "--refresh"
     assert "@REPO_ROOT@" not in script
     cal = plist["StartCalendarInterval"]
     assert {"Hour": 6, "Minute": 12} in cal          # daily

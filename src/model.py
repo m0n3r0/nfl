@@ -356,12 +356,40 @@ def predict_2026(week: int = None, auto_train: bool = True) -> pd.DataFrame:
             else:
                 prob = _linear_fallback(epa_diff)
 
+            if bundle is not None:
+                epa_est, epa_cols = bundle["no_spread"], bundle["features"]
+                epa_prob = float(epa_est.predict_proba(
+                    np.array([[feats[c] for c in epa_cols]], dtype=float)
+                )[:, 1][0])
+            else:
+                epa_prob = prob
+
+            hs = g.get("home_score")
+            as_ = g.get("away_score")
+            played = bool(pd.notna(hs) and pd.notna(as_))
+            home_score = int(hs) if played else None
+            away_score = int(as_) if played else None
+            correct = None
+            if home_score is not None and away_score is not None and home_score != away_score:
+                correct = bool((prob >= 0.5) == (home_score > away_score))
+            gd = g.get("gameday")
+            gameday = str(gd) if pd.notna(gd) else None
+            rest_diff = round(float(feats.get("home_rest", 7.0)) - float(feats.get("away_rest", 7.0)), 1)
+
             rows.append({
-                "week": wk, "home_team": ht, "away_team": at,
+                "week": wk, "gameday": gameday,
+                "home_team": ht, "away_team": at,
                 "home_win_prob": round(prob, 4),
+                "epa_win_prob": round(epa_prob, 4),
+                "model_edge": round(epa_prob - prob, 4) if pd.notna(spread) else 0.0,
+                "rest_diff": rest_diff,
                 "epa_diff": round(float(epa_diff), 3),
                 "spread": None if pd.isna(spread) else float(spread),
                 "model": used,
+                "played": played,
+                "home_score": home_score,
+                "away_score": away_score,
+                "correct": correct,
             })
 
     if skipped_weeks and not rows:

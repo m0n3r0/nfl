@@ -1,24 +1,99 @@
 {% extends "layout.html" %}
-{% block title %}Game Strategy — {{ team }}{% endblock %}
+{% block title %}Game Strategy — {{ team }} ({{ season }}){% endblock %}
 {% block body %}
-<h1>Game-Strategy Breakdown: {{ team }}</h1>
-<form method="get" style="margin:12px 0">
-  <input name="team" value="{{ team }}" />
-  <select name="season">
-    {% for s in seasons %}<option value="{{ s }}" {% if s==season %}selected{% endif %}>{{ s }}</option>{% endfor %}
-  </select>
-  <button type="submit">Go</button>
-</form>
+<div class="page-head">
+  <div>
+    <h1>Game-Strategy Breakdown: {{ team }}</h1>
+    <p class="page-sub">
+      Play-by-play situational efficiency, success rates, and offensive tendencies for {{ season }}.
+      Scouting companion to Team Ratings (diagnostic view; not a direct model input).
+    </p>
+  </div>
+  <form method="get" class="toolbar">
+    {% if teams %}
+    <select name="team">
+      {% for t in teams %}
+      <option value="{{ t.team }}" {% if t.team == team %}selected{% endif %}>{{ t.team }} — {{ t.name }}</option>
+      {% endfor %}
+    </select>
+    {% else %}
+    <input name="team" value="{{ team }}" style="width:80px" />
+    {% endif %}
+    <select name="season">
+      {% for s in seasons %}<option value="{{ s }}" {% if s==season %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+    <button type="submit">Inspect</button>
+  </form>
+</div>
+
 {% if breakdown %}
-<p class="muted">EPA per play, success rate, and play mix from play-by-play. Pass rate / shotgun rate are team tendency signals.</p>
-<table>
-  <tr><th>Situation</th><th>EPA/play</th><th>Success%</th><th>Plays</th></tr>
-  {% for k in ["overall","red_zone","third_down","pass","rush"] %}
-  {% if breakdown[k] %}<tr><td><b>{{ k | replace("_", " ") }}</b></td><td>{{ breakdown[k].epa_per_play }}</td><td>{{ breakdown[k].success_rate }}</td><td>{{ breakdown[k].n }}</td></tr>{% endif %}
-  {% endfor %}
-</table>
-<p>Pass rate: <b>{{ breakdown.pass_rate }}</b> · Shotgun rate: <b>{{ breakdown.shotgun_rate }}</b></p>
+<div class="kpi-grid">
+  {% if breakdown.overall %}
+  <div class="kpi {% if breakdown.overall.epa_per_play > 0 %}accent{% endif %}">
+    <div class="kpi-label">Overall EPA / Play</div>
+    <div class="kpi-val">{{ breakdown.overall.epa_per_play }}</div>
+    <div class="kpi-sub">
+      {{ breakdown.overall.n }} offensive plays
+      {% if league_avg and league_avg.epa_per_play is not none %} · NFL avg {{ league_avg.epa_per_play }}{% endif %}
+    </div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Overall Success Rate</div>
+    <div class="kpi-val">{{ (breakdown.overall.success_rate * 100)|round(1) }}%</div>
+    <div class="kpi-sub">
+      Raw {{ breakdown.overall.success_rate }}
+      {% if league_avg and league_avg.success_rate is not none %} · NFL avg {{ (league_avg.success_rate * 100)|round(1) }}%{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% if breakdown.pass_rate is not none %}
+  <div class="kpi blue">
+    <div class="kpi-label">Pass / Run Mix</div>
+    <div class="kpi-val">{{ (breakdown.pass_rate * 100)|round(1) }}% Pass</div>
+    <div class="split-bar">
+      <span class="split-a" style="width:{{ (breakdown.pass_rate * 100)|round }}%"></span>
+      <span class="split-b" style="width:{{ ((1 - breakdown.pass_rate) * 100)|round }}%"></span>
+    </div>
+    <div class="kpi-sub">
+      Pass rate {{ breakdown.pass_rate }}
+      {% if league_avg and league_avg.pass_rate is not none %} · NFL avg {{ (league_avg.pass_rate * 100)|round(1) }}%{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% if breakdown.shotgun_rate is not none %}
+  <div class="kpi">
+    <div class="kpi-label">Shotgun Tendency</div>
+    <div class="kpi-val">{{ (breakdown.shotgun_rate * 100)|round(1) }}%</div>
+    <div class="kpi-sub">
+      Shotgun rate {{ breakdown.shotgun_rate }}
+      {% if league_avg and league_avg.shotgun_rate is not none %} · NFL avg {{ (league_avg.shotgun_rate * 100)|round(1) }}%{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Situational Splits</h2>
+  <div class="table-wrap">
+    <table>
+      <tr><th>Situation</th><th>EPA / Play</th><th>Success Rate</th><th>Success Visual</th><th>Plays</th></tr>
+      {% for k in ["overall","red_zone","third_down","pass","rush"] %}
+      {% if breakdown[k] %}
+      <tr>
+        <td><b>{{ k | replace("_", " ") | title }}</b></td>
+        <td class="{% if breakdown[k].epa_per_play > 0 %}pos-num{% elif breakdown[k].epa_per_play < 0 %}neg-num{% else %}num{% endif %}">
+          <b>{{ breakdown[k].epa_per_play }}</b>
+        </td>
+        <td class="num">{{ (breakdown[k].success_rate * 100)|round(1) }}% <span class="muted">({{ breakdown[k].success_rate }})</span></td>
+        <td><div class="bar" style="width:140px"><span style="width:{{ (breakdown[k].success_rate * 100)|round }}%"></span></div></td>
+        <td class="num">{{ breakdown[k].n }}</td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+    </table>
+  </div>
+</div>
 {% else %}
-<p>No plays found for {{ team }} in {{ season }}.</p>
+<p class="notice">No plays found for <b>{{ team }}</b> in {{ season }}.</p>
 {% endif %}
 {% endblock %}

@@ -23,6 +23,7 @@ Manual access to the engine (no Yahoo, no web). Subcommands map 1:1 to
 | `corpus` | assemble the full projection corpus |
 | `projections` / `consistency` / `matchups N` / `sos` | the projection engine outputs |
 | `predict [week]` | 2026 win probabilities (skips uncomputable weeks loudly) |
+| `big-game` | 2026 14-team playoff & neutral-site Big Game Monte Carlo forecast (`--sims`, `--seed`, `--top`) |
 
 `--season` overrides the stats year where supported. The old `web`
 subcommand is gone — the web UI is Rust now.

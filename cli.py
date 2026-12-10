@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from src import ingest, scoring, lineup, corpus, projections, analysis, model
+from src import ingest, scoring, lineup, corpus, projections, analysis, model, playoffs
 from src.config import (FANTASY_POSITIONS, SCORING_PRESETS, SCHEDULE_SEASON,
                         STATS_SEASON, league_preset)
 
@@ -164,6 +164,35 @@ def cmd_predict(args) -> int:
     return 0
 
 
+def cmd_big_game(args) -> int:
+    bg = playoffs.predict_big_game(n_sims=args.sims, seed=args.seed)
+    w = bg["predicted_winner"]
+    afc = bg["afc_favorite"]
+    nfc = bg["nfc_favorite"]
+    pm = bg["projected_matchup"]
+    print(f"\n=== {bg['season']} Big Game Prediction (through Week {bg['as_of_week']}, {bg['n_sims']} sims) ===")
+    print(f"  Predicted Champion : {w['team']} {w['name']} ({w['record']}) — {w['win_big_game_pct']}% win | {w['make_big_game_pct']}% finalist")
+    print(f"  AFC Favorite       : {afc['team']} {afc['name']} ({afc['record']}) — {afc['make_big_game_pct']}% finalist | {afc['win_big_game_pct']}% win")
+    print(f"  NFC Favorite       : {nfc['team']} {nfc['name']} ({nfc['record']}) — {nfc['make_big_game_pct']}% finalist | {nfc['win_big_game_pct']}% win")
+    if pm:
+        print(f"  Most Likely Final  : {pm['afc_team']} ({pm['afc_record']}) vs {pm['nfc_team']} ({pm['nfc_record']}) — {pm['matchup_pct']}% chance "
+              f"(neutral: {pm['afc_team']} {pm['afc_win_prob']}% / {pm['nfc_team']} {pm['nfc_win_prob']}%)")
+    import pandas as pd
+    rows = []
+    for r in bg["teams"][:args.top]:
+        lg = r["last_game"]
+        last_s = f"W{lg['week']} {lg['result']} {lg['team_score']}-{lg['opp_score']} {lg['home_away']} {lg['opponent']}" if lg else "—"
+        rows.append({
+            "team": r["team"], "conf": r["conference"], "div": r["division"],
+            "record": r["record"], "pd": r["point_diff"], "net_epa": r["net_epa"],
+            "playoffs%": r["make_playoffs_pct"], "big_game%": r["make_big_game_pct"],
+            "win%": r["win_big_game_pct"], "last_game": last_s,
+        })
+    print()
+    _print_table(pd.DataFrame(rows))
+    return 0
+
+
 def _print_table(df):
     if df is None or len(df) == 0:
         print("(no rows)")
@@ -263,6 +292,12 @@ def build_parser() -> argparse.ArgumentParser:
     ppred = sub.add_parser("predict", help="2026 win probabilities")
     ppred.add_argument("week", type=int, nargs="?", default=None, help="2026 week (omit for all)")
     ppred.set_defaults(func=cmd_predict)
+
+    pbg = sub.add_parser("big-game", help="2026 playoff & Big Game (Super Bowl) predictions")
+    pbg.add_argument("--sims", type=int, default=5000, help="Monte Carlo simulations (default 5000)")
+    pbg.add_argument("--seed", type=int, default=42, help="RNG seed (default 42)")
+    pbg.add_argument("--top", type=int, default=16, help="number of teams to display (default 16)")
+    pbg.set_defaults(func=cmd_big_game)
 
     return p
 

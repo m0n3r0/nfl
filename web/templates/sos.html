@@ -1,12 +1,75 @@
 {% extends "layout.html" %}
-{% block title %}Strength of Schedule{% endblock %}
+{% block title %}Strength of Schedule {{ season or 2026 }}{% endblock %}
 {% block body %}
-<h1>2026 Strength of Schedule</h1>
-<p class="muted">Higher SOS = easier schedule (opponents allow more points). Derived from the last two seasons' team points allowed (including 2026 games played).</p>
-<table>
-  <tr><th>Rank</th><th>Team</th><th>SOS</th></tr>
-  {% for s in sos %}
-  <tr><td>{{ s.rank }}</td><td><b>{{ s.team }}</b></td><td>{{ s.sos }}</td></tr>
-  {% endfor %}
-</table>
+<div class="page-head">
+  <div>
+    <h1>{{ season or 2026 }} Strength of Schedule (SOS)</h1>
+    <p class="page-sub">
+      Higher SOS = easier opposing defenses (more points allowed over the last two seasons).
+      Feeds directly into fantasy player projections &amp; weekly start/sit matchups.
+    </p>
+  </div>
+  <div class="toolbar">
+    <a class="btn" href="/players">Player Projections</a>
+    <a class="btn" href="/predictions">Big Game Odds</a>
+  </div>
+</div>
+
+{% if easiest and easiest.team %}
+<div class="kpi-grid">
+  <div class="kpi accent">
+    <div class="kpi-label">Easiest Full-Season SOS</div>
+    <div class="kpi-val">#1 {{ easiest.team }} · {{ easiest.sos }}</div>
+    <div class="kpi-sub">{{ easiest.name or easiest.team }} — most favorable fantasy schedule</div>
+  </div>
+  {% if easiest_rem and easiest_rem.team %}
+  <div class="kpi blue">
+    <div class="kpi-label">Easiest Remaining Stretch</div>
+    <div class="kpi-val">{{ easiest_rem.team }} · {{ easiest_rem.remaining_sos }}</div>
+    <div class="kpi-sub">{{ easiest_rem.name or easiest_rem.team }} — best remaining defensive matchups</div>
+  </div>
+  {% endif %}
+  {% if toughest and toughest.team %}
+  <div class="kpi">
+    <div class="kpi-label">Toughest Full-Season SOS</div>
+    <div class="kpi-val">#{{ toughest.rank }} {{ toughest.team }} · {{ toughest.sos }}</div>
+    <div class="kpi-sub">{{ toughest.name or toughest.team }} — hardest opposing defenses</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="table-wrap">
+  <table>
+    <tr>
+      <th>Rank</th><th>Team</th><th>Conf</th><th>Tier</th>
+      <th>Full SOS</th><th>Remaining SOS</th><th>Remaining Opponents</th>
+    </tr>
+    {% for s in sos %}
+    <tr>
+      <td class="muted num">{{ s.rank }}</td>
+      <td><b>{{ s.team }}</b> {% if s.name and s.name != s.team %}<span class="muted">{{ s.name }}</span>{% endif %}</td>
+      <td class="muted">{{ s.conference }} {{ s.division }}</td>
+      <td>
+        {% if s.tier == "Easy" %}<span class="badge badge-easy">Easy</span>
+        {% elif s.tier == "Tough" %}<span class="badge badge-tough">Tough</span>
+        {% else %}<span class="badge badge-avg">{{ s.tier or "Average" }}</span>{% endif %}
+      </td>
+      <td class="{% if s.sos > 0 %}pos-num{% elif s.sos < 0 %}neg-num{% else %}num{% endif %}"><b>{{ s.sos }}</b></td>
+      <td class="{% if s.remaining_sos is not none and s.remaining_sos > 0 %}pos-num{% elif s.remaining_sos is not none and s.remaining_sos < 0 %}neg-num{% else %}num{% endif %}">
+        {{ s.remaining_sos if s.remaining_sos is not none else "—" }}
+      </td>
+      <td>
+        {% if s.remaining_opponents %}
+          {% for o in s.remaining_opponents %}
+          <span class="opp-chip">W{{ o.week }} {{ o.home_away }} {{ o.opponent }}</span>
+          {% endfor %}
+        {% else %}
+          <span class="muted">—</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
 {% endblock %}

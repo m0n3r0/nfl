@@ -132,6 +132,7 @@ python cli.py week 9 --preset half-ppr --top 10
 python cli.py lineup --preset ppr
 python cli.py validate                # our scoring vs nflverse's shipped numbers
 python cli.py predict                 # 2026 win probabilities (add a week to narrow)
+python cli.py big-game                # 2026 playoff & Big Game Monte Carlo forecast
 python cli.py corpus                  # assemble the projection corpus
 python cli.py projections --top 30
 python cli.py matchups 1 --top 25     # weekly start/sit board
@@ -165,21 +166,24 @@ and third-down EPA, pass/rush splits, rest). Week *W* uses only weeks 1..W−1;
 week 1 uses the strictly-prior season, and games with no leakage-free prior are
 dropped. Full detail: [SRC_ENGINE.md](docs/code/SRC_ENGINE.md).
 
-Honest results (2022–2026 PBP; train 798 games on 2022–24, test 433 on 2025–26,
-re-measured 2026-11-24):
+Honest results (2022–2026 PBP; train 798 games on 2022–24, test 463 on 2025–26,
+re-measured 2026-12-10 through Week 13):
 
 | | Accuracy | Log-loss | Brier |
 |---|---|---|---|
-| Model WITHOUT spread | **60.7%** | 0.660 | 0.234 |
-| Model WITH spread | **66.3%** | 0.611 | 0.212 |
-| Vegas-favorite baseline | **66.5%** | — | — |
+| Model WITHOUT spread | **60.7%** | 0.659 | 0.234 |
+| Model WITH spread | **66.1%** | 0.613 | 0.213 |
+| Vegas-favorite baseline | **66.3%** | — | — |
 
-Time-series CV: 2023 63.2%, 2024 69.1%, 2025 65.7%, 2026 68.5%, **mean 66.6%**.
+Time-series CV: 2023 63.2%, 2024 69.1%, 2025 65.7%, 2026 67.2%, **mean 66.3%**.
 The model matches Vegas rather than claiming to beat it — an analytical tool,
 not a betting system. `with_spread` is used when a line is published and largely
-tracks Vegas; `no_spread` is the independent EPA-only opinion. The nightly
-producer re-fits the persisted model and the ratings cache rebuilds when new
-PBP publishes, so predictions never serve stale data. Player-projection
+tracks Vegas; `no_spread` is the independent EPA-only opinion (also driving the
+5,000-sim 14-team playoff & neutral-site Big Game forecast in `src/playoffs.py`,
+week-by-week preseason-to-current timeline, and upcoming Upset Watch). The
+scheduled producer (`com.fdnation.predreport`) runs `tools/predictions_report.py --refresh`,
+re-fitting the persisted model and refreshing nflverse schedules/PBP so predictions
+advance automatically each week. Player-projection
 backtest: [PROJECTION_BACKTEST.md](docs/PROJECTION_BACKTEST.md).
 
 ## Web UI
@@ -248,7 +252,7 @@ consumed by `src/live_scoring.py`. Full weights: `src/config.py`.
 ```bash
 python -m pytest -m "not slow and not cdp" -q   # fast suite (CI)
 python -m pytest tests/ -q                    # full suite
-cd rust && cargo test --lib                   # Rust web daemon (41 tests)
+cd rust && cargo test --lib                   # Rust web daemon (43 tests)
 ```
 
 The hermetic Python suite covers scoring, projections, the model, Yahoo read

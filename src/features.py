@@ -87,6 +87,9 @@ def _team_efficiency_from_plays(plays: pd.DataFrame) -> pd.DataFrame:
     # per-play rates
     out["off_epa_per_play"] = out["off_epa"] / out["off_plays"]
     out["def_epa_allowed_per_play"] = out["def_epa_allowed"] / out["def_plays"]
+    out["net_epa_per_play"] = out["off_epa_per_play"] - out["def_epa_allowed_per_play"]
+    out["off_pass_epa_pp"] = out["off_pass_epa"] / out["off_plays"]
+    out["off_rush_epa_pp"] = out["off_rush_epa"] / out["off_plays"]
     out["off_rz_td_rate"] = (out["off_rz_td"] / out["off_rz_plays"]).fillna(0)
     out["def_rz_td_rate_allowed"] = (out["def_rz_td_allowed"] / out["def_rz_plays_allowed"]).fillna(0)
     out["off_3d_epa_per_play"] = out["off_3d_epa"] / out["off_3d_plays"]
