@@ -543,6 +543,52 @@ def predict_big_game(
     nfc_fav = max(nfc_teams, key=lambda r: (r["make_big_game_pct"], r["win_big_game_pct"]))
     predicted_winner = team_rows[0]
 
+    # Dark horse contenders: non-top-3 favorites with real playoff odds (>=25%)
+    # and strong underlying efficiency (Net EPA > 0.05) or notable title upside (>=1%).
+    # Ranked by a blend of Net EPA strength + title probability so dangerous
+    # lower-record/bubble teams (high EPA despite fewer wins) surface clearly.
+    dark_horses: list[tuple[float, dict]] = []
+    for rank, r in enumerate(team_rows[3:], start=4):
+        po_pct = float(r["make_playoffs_pct"])
+        win_pct = float(r["win_big_game_pct"])
+        make_pct = float(r["make_big_game_pct"])
+        epa = float(r["net_epa"])
+        pd_val = int(r["point_diff"])
+        if po_pct < 25.0:
+            continue
+        if win_pct < 1.0 and epa < 0.06:
+            continue
+        # Conditional Big Game win % given they make the playoffs.
+        cond_win = round((win_pct / max(po_pct, 1.0)) * 100.0, 1)
+        reasons = []
+        if epa >= 0.10:
+            reasons.append(f"Elite Net EPA ({epa:+.3f}) outpaces record ({r['record']})")
+        elif epa >= 0.06:
+            reasons.append(f"Strong Net EPA ({epa:+.3f}) & {pd_val:+d} PD")
+        if po_pct < 65.0 and epa >= 0.07:
+            reasons.append(f"Dangerous bubble team ({po_pct}% PO)")
+        elif make_pct >= 10.0:
+            reasons.append(f"{make_pct}% chance to crash the Big Game")
+        if not reasons:
+            reasons.append(f"{make_pct}% Big Game odds ({cond_win}% if in playoffs)")
+        dh_score = epa * 40.0 + win_pct * 0.6 + (pd_val / 100.0)
+        dark_horses.append((dh_score, {
+            "rank": rank,
+            "team": r["team"],
+            "name": r["name"],
+            "conference": r["conference"],
+            "record": r["record"],
+            "point_diff": pd_val,
+            "net_epa": epa,
+            "make_playoffs_pct": po_pct,
+            "make_big_game_pct": make_pct,
+            "win_big_game_pct": win_pct,
+            "cond_win_pct": cond_win,
+            "reason": " · ".join(reasons),
+        }))
+    dark_horses.sort(key=lambda x: -x[0])
+    dark_horses_out = [d for _, d in dark_horses[:5]]
+
     return {
         "season": season,
         "as_of_week": as_of_week,
@@ -555,6 +601,7 @@ def predict_big_game(
         "nfc_favorite": nfc_fav,
         "projected_matchup": top_matchups[0] if top_matchups else None,
         "top_matchups": top_matchups,
+        "dark_horses": dark_horses_out,
         "teams": team_rows,
     }
 

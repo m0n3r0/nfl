@@ -29,6 +29,8 @@
     </p>
   </div>
   <div class="toolbar">
+    <a class="btn" href="#dark-horses">Dark Horses</a>
+    <a class="btn" href="#upset-watch">Upset Watch</a>
     <a class="btn" href="/ratings">Team EPA Ratings</a>
     <a class="btn" href="/api/big-game">JSON API</a>
   </div>
@@ -178,8 +180,39 @@
   {% endif %}
 </div>
 
+{% if big_game and big_game.dark_horses %}
+<div class="card" id="dark-horses">
+  <h2 style="margin-top:0">Dark Horse Contenders <span class="pill" style="margin-left:8px">Outside Top 3 Favorites</span></h2>
+  <p class="muted" style="margin-top:4px">
+    Non-favorite teams with strong underlying Net EPA, point differential, or playoff-conditional upside that could crash the {{ season }} Big Game.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <tr>
+        <th>Rank</th><th>Team</th><th>Conf</th><th>Record</th><th>PD</th><th>Net EPA</th>
+        <th>Playoffs</th><th>Big Game</th><th>Win %</th><th>Why Dark Horse</th>
+      </tr>
+      {% for d in big_game.dark_horses %}
+      <tr>
+        <td class="muted num">#{{ d.rank }}</td>
+        <td><b>{{ d.team }}</b> <span class="muted">{{ d.name }}</span></td>
+        <td class="muted">{{ d.conference }}</td>
+        <td><b>{{ d.record }}</b></td>
+        <td class="{% if d.point_diff > 0 %}pos-num{% elif d.point_diff < 0 %}neg-num{% else %}num{% endif %}">{{ "+" ~ d.point_diff if d.point_diff > 0 else d.point_diff }}</td>
+        <td class="{% if d.net_epa > 0 %}pos-num{% else %}num{% endif %}"><b>{{ d.net_epa }}</b></td>
+        <td class="num">{{ d.make_playoffs_pct }}%</td>
+        <td class="num"><b>{{ d.make_big_game_pct }}%</b></td>
+        <td class="num"><b>{{ d.win_big_game_pct }}%</b></td>
+        <td class="muted">{{ d.reason }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+{% endif %}
+
 {% if upset_watch %}
-<div class="card">
+<div class="card" id="upset-watch">
   <h2 style="margin-top:0">Upset Watch &amp; Surprise Odds <span class="pill" style="margin-left:8px">Upcoming Games</span></h2>
   <p class="muted" style="margin-top:4px">
     How the engine flags surprise candidates: compares our pure EPA+rest model against Vegas spread-implied odds, highlights rest-advantage traps (e.g. off-bye or extra days rest), and flags coin-flip EPA matchups.
