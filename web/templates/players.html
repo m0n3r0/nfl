@@ -16,7 +16,7 @@
   <tr>
     <td>{{ p.rank }}</td>
     <td><a href="/player/{{ p.player_id }}">{{ p.player_display_name }}</a></td>
-    <td>{{ p.position }}</td><td>{{ p.last_team }}</td>
+    <td>{{ p.position }}</td><td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ p.last_team }}.png" alt="" onerror="this.style.display='none'">{{ p.last_team }}</td>
     <td>{{ p.games }}</td><td>{{ p.baseline_ppg }}</td><td>{{ p.role_share }}</td><td>{{ p.team_sos }}</td>
     <td>{{ p.proj_ppg }}</td><td>{{ p.proj_total }}</td>
   </tr>

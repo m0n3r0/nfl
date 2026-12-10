@@ -65,7 +65,7 @@
     <a href="/predictions?as_of={{ pt.as_of_week }}{% if conf %}&amp;conf={{ conf }}{% endif %}{% if week %}&amp;week={{ week }}{% endif %}"
        style="text-decoration:none; padding:5px 8px; border-radius:6px; font-size:11px; border:1px solid {% if as_of == pt.as_of_week %}#5aa9ff; background:#1c2e42; color:#fff{% else %}#22303c; background:#101822; color:#9fb4c9{% endif %}">
       <div style="font-weight:700">{{ pt.label }}</div>
-      <div><b>{{ pt.favorite }}</b> {{ pt.win_pct }}%</div>
+      <div><img class="nfl-logo-sm" src="/logos/nfl_{{ pt.favorite }}.png" alt="" onerror="this.style.display='none'"><b>{{ pt.favorite }}</b> {{ pt.win_pct }}%</div>
     </a>
     {% endfor %}
   </div>
@@ -73,7 +73,7 @@
   <div class="bg-grid">
     <div class="bg-tile champ">
       <div class="bg-label">Predicted {{ season }} Big Game Winner</div>
-      <div class="bg-val">{{ big_game.predicted_winner.team }} — {{ big_game.predicted_winner.name }}</div>
+      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.predicted_winner.team }} — {{ big_game.predicted_winner.name }}</div>
       <div class="bg-sub">
         Record <b>{{ big_game.predicted_winner.record }}</b> ·
         Win Big Game <b>{{ big_game.predicted_winner.win_big_game_pct }}%</b> ·
@@ -83,7 +83,7 @@
     {% if big_game.afc_favorite %}
     <div class="bg-tile">
       <div class="bg-label">Projected AFC Finalist</div>
-      <div class="bg-val">{{ big_game.afc_favorite.team }} — {{ big_game.afc_favorite.name }}</div>
+      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.afc_favorite.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.afc_favorite.team }} — {{ big_game.afc_favorite.name }}</div>
       <div class="bg-sub">
         Record <b>{{ big_game.afc_favorite.record }}</b> ·
         Reach Final <b>{{ big_game.afc_favorite.make_big_game_pct }}%</b> ·
@@ -94,7 +94,7 @@
     {% if big_game.nfc_favorite %}
     <div class="bg-tile">
       <div class="bg-label">Projected NFC Finalist</div>
-      <div class="bg-val">{{ big_game.nfc_favorite.team }} — {{ big_game.nfc_favorite.name }}</div>
+      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.nfc_favorite.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.nfc_favorite.team }} — {{ big_game.nfc_favorite.name }}</div>
       <div class="bg-sub">
         Record <b>{{ big_game.nfc_favorite.record }}</b> ·
         Reach Final <b>{{ big_game.nfc_favorite.make_big_game_pct }}%</b> ·
@@ -105,7 +105,11 @@
     {% if big_game.projected_matchup %}
     <div class="bg-tile">
       <div class="bg-label">Most Likely Big Game Matchup</div>
-      <div class="bg-val">{{ big_game.projected_matchup.afc_team }} vs {{ big_game.projected_matchup.nfc_team }}</div>
+      <div class="bg-val">
+        <img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.projected_matchup.afc_team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.projected_matchup.afc_team }}
+        vs
+        <img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.projected_matchup.nfc_team }}.png" alt="" onerror="this.style.display='none'" style="margin-left:4px">{{ big_game.projected_matchup.nfc_team }}
+      </div>
       <div class="bg-sub">
         {{ big_game.projected_matchup.matchup_pct }}% chance ·
         Neutral win %: {{ big_game.projected_matchup.afc_team }} {{ big_game.projected_matchup.afc_win_prob }}% /
@@ -121,7 +125,7 @@
     <div class="bg-grid" style="margin-top:0">
       <div class="bg-tile">
         <div class="bg-label">Preseason Favorite (2025 PBP Only)</div>
-        <div class="bg-val">{{ big_game.preseason.predicted_winner.team }} · {{ big_game.preseason.predicted_winner.win_big_game_pct }}%</div>
+        <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.preseason.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.preseason.predicted_winner.team }} · {{ big_game.preseason.predicted_winner.win_big_game_pct }}%</div>
         <div class="bg-sub">
           {{ big_game.preseason.predicted_winner.name }} · {{ big_game.preseason.predicted_winner.make_big_game_pct }}% final
           {% if big_game.preseason.projected_matchup %}
@@ -131,7 +135,7 @@
       </div>
       <div class="bg-tile champ">
         <div class="bg-label">Current Favorite (Week {{ big_game.as_of_week }})</div>
-        <div class="bg-val">{{ big_game.predicted_winner.team }} · {{ big_game.predicted_winner.win_big_game_pct }}%</div>
+        <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.predicted_winner.team }} · {{ big_game.predicted_winner.win_big_game_pct }}%</div>
         <div class="bg-sub">
           {{ big_game.predicted_winner.name }} ({{ big_game.predicted_winner.record }})
           {% if big_game.projected_matchup %}
@@ -144,7 +148,7 @@
         <div class="bg-label">Biggest Risers Since Preseason</div>
         <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px">
           {% for r in big_game.preseason.biggest_risers %}
-          <span class="res-chip res-W"><b>{{ r.team }}</b> +{{ r.win_pct_delta }}% ({{ r.preseason_win_pct }}→{{ r.current_win_pct }}%)</span>
+          <span class="res-chip res-W"><img class="nfl-logo-sm" src="/logos/nfl_{{ r.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ r.team }}</b> +{{ r.win_pct_delta }}% ({{ r.preseason_win_pct }}→{{ r.current_win_pct }}%)</span>
           {% endfor %}
         </div>
       </div>
@@ -154,7 +158,7 @@
         <div class="bg-label">Biggest Fallers Since Preseason</div>
         <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px">
           {% for f in big_game.preseason.biggest_fallers %}
-          <span class="res-chip res-L"><b>{{ f.team }}</b> {{ f.win_pct_delta }}% ({{ f.preseason_win_pct }}→{{ f.current_win_pct }}%)</span>
+          <span class="res-chip res-L"><img class="nfl-logo-sm" src="/logos/nfl_{{ f.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ f.team }}</b> {{ f.win_pct_delta }}% ({{ f.preseason_win_pct }}→{{ f.current_win_pct }}%)</span>
           {% endfor %}
         </div>
       </div>
@@ -169,11 +173,11 @@
     <tr><th>AFC Finalist</th><th>NFC Finalist</th><th>Matchup %</th><th>Neutral-Site Win %</th><th>Favored</th></tr>
     {% for m in big_game.top_matchups %}
     <tr>
-      <td><b>{{ m.afc_team }}</b> <span class="muted">({{ m.afc_record }})</span></td>
-      <td><b>{{ m.nfc_team }}</b> <span class="muted">({{ m.nfc_record }})</span></td>
+      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ m.afc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.afc_team }}</b> <span class="muted">({{ m.afc_record }})</span></td>
+      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ m.nfc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.nfc_team }}</b> <span class="muted">({{ m.nfc_record }})</span></td>
       <td><b>{{ m.matchup_pct }}%</b></td>
       <td>{{ m.afc_team }} {{ m.afc_win_prob }}% — {{ m.nfc_team }} {{ m.nfc_win_prob }}%</td>
-      <td class="win"><b>{{ m.favored }}</b></td>
+      <td class="win team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ m.favored }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.favored }}</b></td>
     </tr>
     {% endfor %}
   </table>
@@ -195,7 +199,7 @@
       {% for d in big_game.dark_horses %}
       <tr>
         <td class="muted num">#{{ d.rank }}</td>
-        <td><b>{{ d.team }}</b> <span class="muted">{{ d.name }}</span></td>
+        <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ d.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ d.team }}</b> <span class="muted">{{ d.name }}</span></td>
         <td class="muted">{{ d.conference }}</td>
         <td><b>{{ d.record }}</b></td>
         <td class="{% if d.point_diff > 0 %}pos-num{% elif d.point_diff < 0 %}neg-num{% else %}num{% endif %}">{{ "+" ~ d.point_diff if d.point_diff > 0 else d.point_diff }}</td>
@@ -227,9 +231,9 @@
       {% for u in upset_watch %}
       <tr>
         <td class="num">W{{ u.week }}</td>
-        <td><b>{{ u.away_team }}</b> @ <b>{{ u.home_team }}</b></td>
-        <td class="muted">{{ u.favorite }} {% if u.spread is not none %}({{ u.spread }}){% endif %}</td>
-        <td><b class="win">{{ u.underdog }}</b></td>
+        <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.away_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ u.away_team }}</b> @ <img class="nfl-logo-sm" src="/logos/nfl_{{ u.home_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ u.home_team }}</b></td>
+        <td class="muted team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.favorite }}.png" alt="" onerror="this.style.display='none'">{{ u.favorite }} {% if u.spread is not none %}({{ u.spread }}){% endif %}</td>
+        <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.underdog }}.png" alt="" onerror="this.style.display='none'"><b class="win">{{ u.underdog }}</b></td>
         <td class="num muted">{{ u.dog_mkt_pct }}%</td>
         <td class="num"><b>{{ u.dog_epa_pct }}%</b></td>
         <td class="{% if u.edge_pct > 0 %}pos-num{% elif u.edge_pct < 0 %}neg-num{% else %}num{% endif %}">
@@ -258,7 +262,7 @@
   </tr>
   {% for t in big_game_teams %}
   <tr>
-    <td><b>{{ t.team }}</b> <span class="muted">{{ t.name }}</span></td>
+    <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ t.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ t.team }}</b> <span class="muted">{{ t.name }}</span></td>
     <td class="muted">{{ t.conference }} {{ t.division }}</td>
     <td><b>{{ t.record }}</b> <span class="muted">{{ t.streak }}</span></td>
     <td>{{ "+" ~ t.point_diff if t.point_diff > 0 else t.point_diff }}</td>
@@ -313,7 +317,7 @@ season starts only week 1 is available — later weeks need in-season play-by-pl
   <tr><th>Week</th><th>Home</th><th>Away</th><th>Score</th><th>Home win %</th><th>EPA diff</th><th>Spread</th><th>Pick</th><th>Model</th></tr>
   {% for g in predictions %}
   <tr>
-    <td>{{ g.week }}</td><td><b>{{ g.home_team }}</b></td><td>{{ g.away_team }}</td>
+    <td>{{ g.week }}</td><td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ g.home_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ g.home_team }}</b></td><td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ g.away_team }}.png" alt="" onerror="this.style.display='none'">{{ g.away_team }}</td>
     <td>
       {% if g.played and g.home_score is not none and g.away_score is not none %}
       <b>{{ g.home_score }}–{{ g.away_score }}</b>

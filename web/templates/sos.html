@@ -19,20 +19,20 @@
 <div class="kpi-grid">
   <div class="kpi accent">
     <div class="kpi-label">Easiest Full-Season SOS</div>
-    <div class="kpi-val">#1 {{ easiest.team }} · {{ easiest.sos }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ easiest.team }}.png" alt="" onerror="this.style.display='none'">#1 {{ easiest.team }} · {{ easiest.sos }}</div>
     <div class="kpi-sub">{{ easiest.name or easiest.team }} — most favorable fantasy schedule</div>
   </div>
   {% if easiest_rem and easiest_rem.team %}
   <div class="kpi blue">
     <div class="kpi-label">Easiest Remaining Stretch</div>
-    <div class="kpi-val">{{ easiest_rem.team }} · {{ easiest_rem.remaining_sos }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ easiest_rem.team }}.png" alt="" onerror="this.style.display='none'">{{ easiest_rem.team }} · {{ easiest_rem.remaining_sos }}</div>
     <div class="kpi-sub">{{ easiest_rem.name or easiest_rem.team }} — best remaining defensive matchups</div>
   </div>
   {% endif %}
   {% if toughest and toughest.team %}
   <div class="kpi">
     <div class="kpi-label">Toughest Full-Season SOS</div>
-    <div class="kpi-val">#{{ toughest.rank }} {{ toughest.team }} · {{ toughest.sos }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ toughest.team }}.png" alt="" onerror="this.style.display='none'">#{{ toughest.rank }} {{ toughest.team }} · {{ toughest.sos }}</div>
     <div class="kpi-sub">{{ toughest.name or toughest.team }} — hardest opposing defenses</div>
   </div>
   {% endif %}
@@ -48,7 +48,7 @@
     {% for s in sos %}
     <tr>
       <td class="muted num">{{ s.rank }}</td>
-      <td><b>{{ s.team }}</b> {% if s.name and s.name != s.team %}<span class="muted">{{ s.name }}</span>{% endif %}</td>
+      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ s.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ s.team }}</b> {% if s.name and s.name != s.team %}<span class="muted">{{ s.name }}</span>{% endif %}</td>
       <td class="muted">{{ s.conference }} {{ s.division }}</td>
       <td>
         {% if s.tier == "Easy" %}<span class="badge badge-easy">Easy</span>
@@ -62,7 +62,7 @@
       <td>
         {% if s.remaining_opponents %}
           {% for o in s.remaining_opponents %}
-          <span class="opp-chip">W{{ o.week }} {{ o.home_away }} {{ o.opponent }}</span>
+          <span class="opp-chip">W{{ o.week }} {{ o.home_away }} <img class="nfl-logo-sm" src="/logos/nfl_{{ o.opponent }}.png" alt="" onerror="this.style.display='none'" style="margin-right:2px">{{ o.opponent }}</span>
           {% endfor %}
         {% else %}
           <span class="muted">—</span>

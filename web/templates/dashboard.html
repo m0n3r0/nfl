@@ -20,13 +20,13 @@
 <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-color:#2f5940">
   <div>
     <span class="pill" style="margin-right:8px">{{ season }} Big Game Forecast · Wk {{ big_game.as_of_week }}</span>
-    Favorite: <b class="win">{{ big_game.predicted_winner.team }} ({{ big_game.predicted_winner.name }})</b>
+    Favorite: <img class="nfl-logo" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'"><b class="win">{{ big_game.predicted_winner.team }} ({{ big_game.predicted_winner.name }})</b>
     <b>{{ big_game.predicted_winner.win_big_game_pct }}%</b>
     {% if big_game.projected_matchup %}
-    · Projected Final: <b>{{ big_game.projected_matchup.afc_team }} vs {{ big_game.projected_matchup.nfc_team }}</b>
+    · Projected Final: <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.projected_matchup.afc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ big_game.projected_matchup.afc_team }}</b> vs <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.projected_matchup.nfc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ big_game.projected_matchup.nfc_team }}</b>
     {% endif %}
     {% if big_game.preseason and big_game.preseason.predicted_winner %}
-    <span class="muted"> · Preseason #1: {{ big_game.preseason.predicted_winner.team }} ({{ big_game.preseason.predicted_winner.win_big_game_pct }}%)</span>
+    <span class="muted"> · Preseason #1: <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.preseason.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.preseason.predicted_winner.team }} ({{ big_game.preseason.predicted_winner.win_big_game_pct }}%)</span>
     {% endif %}
   </div>
   <a class="btn" href="/predictions">Open Full Big Game &amp; Preseason Comparison →</a>
@@ -111,7 +111,7 @@
       <td class="muted num">{{ p.rank }}</td>
       <td><a href="/player/{{ p.player_id }}"><b>{{ p.player_display_name }}</b></a></td>
       <td><span class="badge badge-pos-{{ p.position }}">{{ p.position }}</span></td>
-      <td><b>{{ p.last_team }}</b></td>
+      <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ p.last_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ p.last_team }}</b></td>
       <td class="num"><b>{{ p.proj_ppg }}</b></td>
       <td class="num">{{ p.proj_total }}</td>
     </tr>

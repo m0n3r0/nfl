@@ -29,7 +29,7 @@
   {% if best_net and best_net.team %}
   <div class="kpi accent">
     <div class="kpi-label">#1 Overall (Net EPA/play)</div>
-    <div class="kpi-val">{{ best_net.team }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ best_net.team }}.png" alt="" onerror="this.style.display='none'">{{ best_net.team }}</div>
     <div class="kpi-sub">
       {% if best_net.net_epa_per_play is not none %}Net {{ best_net.net_epa_per_play }} · {% endif %}
       Off {{ best_net.off_epa_per_play }} · Def {{ best_net.def_epa_allowed_per_play }}
@@ -39,14 +39,14 @@
   {% if best_off and best_off.team %}
   <div class="kpi blue">
     <div class="kpi-label">#1 Offense (Off EPA/play)</div>
-    <div class="kpi-val">{{ best_off.team }} · {{ best_off.off_epa_per_play }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ best_off.team }}.png" alt="" onerror="this.style.display='none'">{{ best_off.team }} · {{ best_off.off_epa_per_play }}</div>
     <div class="kpi-sub">3rd down {{ best_off.off_3d_epa_per_play }} · RZ TD {{ (best_off.off_rz_td_rate * 100)|round(1) if best_off.off_rz_td_rate is not none else "—" }}%</div>
   </div>
   {% endif %}
   {% if best_def and best_def.team %}
   <div class="kpi">
     <div class="kpi-label">#1 Defense (Def EPA Allowed)</div>
-    <div class="kpi-val">{{ best_def.team }} · {{ best_def.def_epa_allowed_per_play }}</div>
+    <div class="kpi-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ best_def.team }}.png" alt="" onerror="this.style.display='none'">{{ best_def.team }} · {{ best_def.def_epa_allowed_per_play }}</div>
     <div class="kpi-sub">Lower defensive EPA allowed = stingier defense</div>
   </div>
   {% endif %}
@@ -66,7 +66,7 @@
     {% for r in ratings %}
     <tr>
       <td class="muted num">{{ loop.index }}</td>
-      <td><b>{{ r.team }}</b></td>
+      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ r.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ r.team }}</b></td>
       <td class="{% if r.net_epa_per_play is not none and r.net_epa_per_play > 0 %}pos-num{% elif r.net_epa_per_play is not none and r.net_epa_per_play < 0 %}neg-num{% else %}num{% endif %}">
         <b>{{ r.net_epa_per_play if r.net_epa_per_play is not none else "—" }}</b>
       </td>
