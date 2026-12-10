@@ -17,7 +17,7 @@
 </div>
 
 {% if big_game and big_game.predicted_winner %}
-<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-color:#2f5940">
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-color:var(--kpi-accent-border)">
   <div>
     <span class="pill" style="margin-right:8px">{{ season }} Big Game Forecast · Wk {{ big_game.as_of_week }}</span>
     Favorite: <img class="nfl-logo" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'"><b class="win">{{ big_game.predicted_winner.team }} ({{ big_game.predicted_winner.name }})</b>

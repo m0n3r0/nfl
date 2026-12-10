@@ -3,7 +3,7 @@
 {% block body %}
 <style>
   .tv-logo { width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
-             vertical-align: middle; margin-right: 8px; border: 1px solid #2c4055; }
+             vertical-align: middle; margin-right: 8px; border: 1px solid var(--border-strong); }
 </style>
 <h1>{% if logo %}<img class="tv-logo" src="{{ logo }}" alt="">{% endif %}{{ name }}</h1>
 {% include "team_picker.html" %}

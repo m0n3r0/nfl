@@ -9,16 +9,16 @@
      clicking opens that matchup's side-by-side player detail. We copy the
      interaction with a stretched link + :hover/:focus-within styles — no JS. */
   .mu-card { position: relative; display: flex; justify-content: center; align-items: center;
-             padding: 14px 10px; border-bottom: 1px solid #202c38;
+             padding: 14px 10px; border-bottom: 1px solid var(--border);
              transition: background-color .12s ease; }
   .mu-card:last-child { border-bottom: none; }
-  .mu-card:hover, .mu-card:focus-within { background: #26354a; }
-  .mu-card.mine { background: #1d2b3a; border-radius: 8px; }
-  .mu-card.mine:hover, .mu-card.mine:focus-within { background: #2a3d52; }
+  .mu-card:hover, .mu-card:focus-within { background: var(--surface-card-hover); }
+  .mu-card.mine { background: var(--pill-bg); border-radius: 8px; }
+  .mu-card.mine:hover, .mu-card.mine:focus-within { background: var(--surface-card-hover); }
   /* The whole card is the click target; team-name links sit above it. */
   .mu-open { position: absolute; inset: 0; z-index: 1; cursor: pointer; }
   .mu-name { position: relative; z-index: 2; }
-  .mu-card:hover .mu-name, .mu-card:focus-within .mu-name { color: #c9a6ff; }
+  .mu-card:hover .mu-name, .mu-card:focus-within .mu-name { color: var(--accent); }
   .mu-team { flex: 5; display: flex; align-items: center; justify-content: center; min-width: 0; }
   .mu-inner { display: flex; flex: 1; align-items: center; padding: 0 10px; gap: 10px; min-width: 0; }
   .mu-left .mu-inner { flex-direction: row-reverse; }
@@ -27,28 +27,28 @@
   .mu-right .mu-text { align-items: flex-start; text-align: left; }
   .mu-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
   .mu-avatar { width: 48px; height: 48px; border-radius: 50%; flex-shrink: 0;
-               background: #1d2b3a; border: 1px solid #2c4055; color: #9fd0ff;
+               background: var(--pill-bg); border: 1px solid var(--border-strong); color: var(--heading);
                display: flex; align-items: center; justify-content: center;
                font-size: 15px; font-weight: 700; }
   .mu-logo { width: 48px; height: 48px; border-radius: 50%; flex-shrink: 0;
-             object-fit: cover; border: 1px solid #2c4055; background: #1d2b3a; }
-  .mu-name { font-size: 17px; font-weight: 600; color: #7fb3ff; text-decoration: none;
+             object-fit: cover; border: 1px solid var(--border-strong); background: var(--pill-bg); }
+  .mu-name { font-size: 17px; font-weight: 600; color: var(--link); text-decoration: none;
              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  .mu-name:hover { color: #bcd6ff; }
-  .mu-meta { color: #7a8a99; font-size: 12px; }
+  .mu-name:hover { color: var(--link-hover); }
+  .mu-meta { color: var(--muted); font-size: 12px; }
   .mu-center { flex: 3; display: flex; flex-direction: column; align-items: center; min-width: 190px; }
   .mu-row { display: flex; width: 100%; align-items: center; }
   .mu-val { flex: 1; display: flex; align-items: center; }
   .mu-left-val { justify-content: flex-end; text-align: right; }
   .mu-right-val { justify-content: flex-start; text-align: left; }
-  .mu-label { flex: 2; min-width: 60px; text-align: center; font-size: 11px; color: #7a8a99; }
+  .mu-label { flex: 2; min-width: 60px; text-align: center; font-size: 11px; color: var(--muted); }
   .mu-score { font-size: 26px; font-weight: 700; }
   .mu-proj { font-size: 16px; }
-  .mu-proj-row { font-style: italic; color: #b8c4d0; }
-  .mu-vs { width: 24px; height: 24px; border-radius: 12px; background: #1d2b3a;
-           border: 1px solid #2c4055; color: #7a8a99; font-size: 12px;
+  .mu-proj-row { font-style: italic; color: var(--text-soft); }
+  .mu-vs { width: 24px; height: 24px; border-radius: 12px; background: var(--pill-bg);
+           border: 1px solid var(--border-strong); color: var(--muted); font-size: 12px;
            display: flex; align-items: center; justify-content: center; margin: 0 auto; }
-  .mu-leading { color: #5fd38a; }
+  .mu-leading { color: var(--win); }
   @media (max-width: 700px) {
     .mu-avatar, .mu-logo { display: none; }
     .mu-name { font-size: 14px; }
@@ -129,7 +129,7 @@ data may be incomplete. Live reads retry on the next cron run.</div>
   <table>
     <tr><th>#</th><th>Team</th><th>Record</th><th>PF</th><th>PA</th><th>Waiver</th></tr>
     {% for row in standings %}
-    <tr{% if row.team == my_name %} style="background:#1d2b3a"{% endif %}>
+    <tr{% if row.team == my_name %} style="background:var(--pill-bg)"{% endif %}>
       <td>{{ row.rank }}</td>
       <td>{% if row.team == my_name %}<b><a href="/league/team/{{ row.team | urlencode }}">{{ row.team }}</a></b>{% else %}<a href="/league/team/{{ row.team | urlencode }}">{{ row.team }}</a>{% endif %}</td>
       <td>{{ row.record }}</td><td>{{ row.points_for }}</td>

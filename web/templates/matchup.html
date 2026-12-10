@@ -14,62 +14,62 @@
   .tv-side { flex: 5; display: flex; align-items: center; gap: 10px; min-width: 0; }
   .tv-side.left { flex-direction: row-reverse; text-align: right; }
   .tv-side .tv-logo { width: 44px; height: 44px; margin: 0; }
-  .tv-tname { font-size: 17px; font-weight: 700; color: #e8eef4;
+  .tv-tname { font-size: 17px; font-weight: 700; color: var(--text-strong);
               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tv-trec { font-size: 12px; color: #7a8a99; }
+  .tv-trec { font-size: 12px; color: var(--muted); }
   .tv-center { flex: 4; text-align: center; min-width: 170px; }
   .tv-score { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .tv-score .vs { font-size: 13px; color: #7a8a99; font-weight: 400; padding: 0 8px; }
-  .tv-projline { font-size: 12px; color: #b8c4d0; font-style: italic;
+  .tv-score .vs { font-size: 13px; color: var(--muted); font-weight: 400; padding: 0 8px; }
+  .tv-projline { font-size: 12px; color: var(--text-soft); font-style: italic;
                  font-variant-numeric: tabular-nums; }
-  .tv-remaining { font-size: 11px; color: #7a8a99; margin-top: 2px; }
+  .tv-remaining { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
   .tv { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
-  .tv th { font-size: 11px; font-weight: 400; color: #7a8a99; background: #16202c;
-           padding: 6px 8px; border-bottom: 1px solid #243240; }
-  .tv td { padding: 6px 8px; border-bottom: 1px solid #202c38; height: 40px;
+  .tv th { font-size: 11px; font-weight: 400; color: var(--muted); background: var(--surface);
+           padding: 6px 8px; border-bottom: 1px solid var(--border-card); }
+  .tv td { padding: 6px 8px; border-bottom: 1px solid var(--border); height: 40px;
            vertical-align: middle; overflow: hidden; }
   .tv .c-stats { width: 5%; text-align: center; }
   .tv .c-player { width: 24%; }
   .tv .c-proj { width: 9%; font-variant-numeric: tabular-nums; }
   .tv .c-fan { width: 9%; font-variant-numeric: tabular-nums; font-weight: 600; }
-  .tv .c-pos { width: 6%; text-align: center; background: #1d2b3a;
-               color: #9fd0ff; font-size: 12px; }
+  .tv .c-pos { width: 6%; text-align: center; background: var(--pill-bg);
+               color: var(--heading); font-size: 12px; }
   .tv .left { text-align: right; }
   .tv .right { text-align: left; }
   .tv th.left { text-align: right; }
   .tv th.right { text-align: left; }
   .tv-name { font-weight: 600; display: block; overflow: hidden;
              text-overflow: ellipsis; white-space: nowrap; }
-  .tv-teampos { font-size: 11px; color: #7a8a99; display: block; }
-  .tv-game { font-size: 11px; color: #5f7183; display: block; overflow: hidden;
+  .tv-teampos { font-size: 11px; color: var(--muted); display: block; }
+  .tv-game { font-size: 11px; color: var(--muted); display: block; overflow: hidden;
              text-overflow: ellipsis; white-space: nowrap; }
-  .tv-note { font-size: 11px; color: #e8c98a; }
-  .tv-empty { color: #4a5a6a; }
-  .tv-section td { background: #16202c; color: #7a8a99; font-size: 11px;
+  .tv-note { font-size: 11px; color: var(--warn); }
+  .tv-empty { color: var(--muted); }
+  .tv-section td { background: var(--surface); color: var(--muted); font-size: 11px;
                    font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
                    height: 24px; padding: 4px 8px; }
-  .tv-total td { background: #16202c; font-weight: 700; border-top: 1px solid #2c4055;
+  .tv-total td { background: var(--surface); font-weight: 700; border-top: 1px solid var(--border-strong);
                  font-variant-numeric: tabular-nums; }
   .tv-logo { width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
-             vertical-align: middle; margin-right: 8px; border: 1px solid #2c4055; }
-  .tv-weeks { font-size: 12px; color: #7a8a99; margin: 0 0 10px; }
+             vertical-align: middle; margin-right: 8px; border: 1px solid var(--border-strong); }
+  .tv-weeks { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
   .tv-week { display: inline-block; min-width: 22px; text-align: center;
              padding: 2px 6px; margin-right: 3px; border-radius: 6px;
-             color: #7fb3ff; text-decoration: none; background: #16202c; }
-  .tv-week:hover { background: #1d2b3a; }
-  .tv-week.on { background: #2c4055; color: #e8eef4; font-weight: 700; }
+             color: var(--link); text-decoration: none; background: var(--surface); }
+  .tv-week:hover { background: var(--pill-bg); }
+  .tv-week.on { background: var(--tab-active-bg); color: var(--text-strong); font-weight: 700; }
   .tv-pick { margin: 0 0 12px; display: flex; gap: 8px; align-items: center;
              flex-wrap: wrap; }
-  .tv-pick select { background: #16202c; color: #e8eef4; border: 1px solid #2c4055;
+  .tv-pick select { background: var(--surface); color: var(--text-strong); border: 1px solid var(--border-strong);
                     border-radius: 6px; padding: 4px 8px; font-size: 13px;
                     max-width: 240px; }
-  .tv-pick button { background: #2c4055; color: #e8eef4; border: 0;
+  .tv-pick button { background: var(--btn-bg); color: var(--btn-text); border: 1px solid var(--btn-border);
                     border-radius: 6px; padding: 5px 14px; font-size: 13px;
                     cursor: pointer; }
-  .tv-pick button:hover { background: #3a5470; }
-  .tv-vs { color: #7a8a99; font-size: 12px; }
-  .tv-locked { color: #e8eef4; font-size: 13px; font-weight: 600; }
+  .tv-pick button:hover { background: var(--btn-hover); }
+  .tv-vs { color: var(--muted); font-size: 12px; }
+  .tv-locked { color: var(--text-strong); font-size: 13px; font-weight: 600; }
   @media (max-width: 700px) {
     .tv .c-stats, .tv .c-proj { display: none; }
     .tv .c-player { width: 33%; }

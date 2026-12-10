@@ -3,22 +3,25 @@
 {% block body %}
 <style>
   .bg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
-  .bg-tile { background: #101822; border: 1px solid #243547; border-radius: 8px; padding: 12px 14px; }
-  .bg-tile.champ { border-color: #4a7c59; background: linear-gradient(180deg,#13231a,#101822); }
-  .bg-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #7a8a99; font-weight: 700; }
-  .bg-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #fff; }
-  .bg-sub { font-size: 12px; color: #9fb4c9; margin-top: 3px; }
+  .bg-tile { background: var(--surface-2); border: 1px solid var(--border-card); border-radius: 8px; padding: 12px 14px; }
+  .bg-tile.champ { border-color: var(--kpi-accent-border); background: var(--kpi-accent-bg); }
+  .bg-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+  .bg-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--text-strong); }
+  .bg-sub { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
   .res-strip { display: flex; flex-wrap: wrap; gap: 4px; }
   .res-chip { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .res-W { background: #13311f; color: #5fd38a; border: 1px solid #215736; }
-  .res-L { background: #361919; color: #e88383; border: 1px solid #5c2a2a; }
-  .res-T { background: #2d2816; color: #e8c98a; border: 1px solid #594b24; }
+  .res-W { background: var(--win-bg); color: var(--win); border: 1px solid var(--win-border); }
+  .res-L { background: var(--loss-bg); color: var(--loss); border: 1px solid var(--loss-border); }
+  .res-T { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
   .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
   .chip-btn { display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 12px; text-decoration: none;
-              background: #16202c; border: 1px solid #2c4055; color: #9fb4c9; }
-  .chip-btn.active { background: #223349; border-color: #5aa9ff; color: #fff; font-weight: 700; }
-  .hit { color: #5fd38a; font-weight: 700; }
-  .miss { color: #e07373; }
+              background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-soft); }
+  .chip-btn.active { background: var(--tab-active-bg); border-color: var(--accent); color: var(--text-strong); font-weight: 700; }
+  .tl-chip { text-decoration: none; padding: 5px 8px; border-radius: 6px; font-size: 11px;
+             border: 1px solid var(--border-card); background: var(--surface-2); color: var(--text-soft); }
+  .tl-chip.active { border-color: var(--accent); background: var(--tab-active-bg); color: var(--text-strong); }
+  .hit { color: var(--win); font-weight: 700; }
+  .miss { color: var(--loss); }
 </style>
 
 <div class="page-head">
@@ -63,7 +66,7 @@
   <div style="margin:10px 0 4px; display:flex; gap:6px; flex-wrap:wrap">
     {% for pt in big_game_timeline %}
     <a href="/predictions?as_of={{ pt.as_of_week }}{% if conf %}&amp;conf={{ conf }}{% endif %}{% if week %}&amp;week={{ week }}{% endif %}"
-       style="text-decoration:none; padding:5px 8px; border-radius:6px; font-size:11px; border:1px solid {% if as_of == pt.as_of_week %}#5aa9ff; background:#1c2e42; color:#fff{% else %}#22303c; background:#101822; color:#9fb4c9{% endif %}">
+       class="tl-chip{% if as_of == pt.as_of_week %} active{% endif %}">
       <div style="font-weight:700">{{ pt.label }}</div>
       <div><img class="nfl-logo-sm" src="/logos/nfl_{{ pt.favorite }}.png" alt="" onerror="this.style.display='none'"><b>{{ pt.favorite }}</b> {{ pt.win_pct }}%</div>
     </a>
@@ -120,8 +123,8 @@
   </div>
 
   {% if big_game.preseason and big_game.preseason.predicted_winner %}
-  <div style="margin-top:18px; padding-top:14px; border-top:1px solid #22303c">
-    <h3 style="font-size:14px; color:#9fd0ff; margin:0 0 10px">Preseason (Week 0) vs Current (Through Week {{ big_game.as_of_week }})</h3>
+  <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--border)">
+    <h3 style="font-size:14px; color:var(--heading); margin:0 0 10px">Preseason (Week 0) vs Current (Through Week {{ big_game.as_of_week }})</h3>
     <div class="bg-grid" style="margin-top:0">
       <div class="bg-tile">
         <div class="bg-label">Preseason Favorite (2025 PBP Only)</div>
@@ -168,7 +171,7 @@
   {% endif %}
 
   {% if big_game.top_matchups %}
-  <h3 style="font-size:14px; color:#9fd0ff; margin:18px 0 6px">Most Likely {{ season }} Big Game Matchups</h3>
+  <h3 style="font-size:14px; color:var(--heading); margin:18px 0 6px">Most Likely {{ season }} Big Game Matchups</h3>
   <table>
     <tr><th>AFC Finalist</th><th>NFC Finalist</th><th>Matchup %</th><th>Neutral-Site Win %</th><th>Favored</th></tr>
     {% for m in big_game.top_matchups %}
