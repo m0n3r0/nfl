@@ -41,6 +41,94 @@ def _num(value: str) -> float:
     return float(m.group(0)) if m else 0.0
 
 
+def _team_id_from_ref(ref: str) -> str | None:
+    """Extract the ESPN team id from a teamParticipants $ref URL."""
+    m = re.search(r"/teams/(\d+)", ref or "")
+    return m.group(1) if m else None
+
+
+def _count_block_kicks(summary: dict, scores: dict) -> dict[str, int]:
+    """Count blocked kicks/punts per defense from the full drive play log.
+
+    ESPN's `scoringPlays` omits blocked kicks that produce no points (a
+    blocked PAT or punt). The drives[current|previous].plays list carries
+    them, with the defending team in teamParticipants[].team.$ref. Yahoo
+    scores a blocked kick 2 to the defense, so the DEF engine needs this
+    count — without it CLE/SEA were 2 points low in week 14.
+    """
+    team_ids: dict[str, str] = {}
+    for comp in summary.get("header", {}).get("competitions", [])[:1]:
+        for side in comp.get("competitors", []):
+            team = side.get("team") or {}
+            tid = str(team.get("id") or "")
+            if tid:
+                team_ids[tid] = team.get("abbreviation") or ""
+    counts = {abbr: 0 for abbr in scores}
+    drives = summary.get("drives") or {}
+    if isinstance(drives, dict):
+        lists = [v for k, v in drives.items()
+                 if k in ("current", "previous") and isinstance(v, list)]
+    elif isinstance(drives, list):
+        lists = [drives]
+    else:
+        lists = []
+    for drive_list in lists:
+        for drive in drive_list:
+            if not isinstance(drive, dict):
+                continue
+            for play in drive.get("plays", []) or []:
+                if not isinstance(play, dict):
+                    continue
+                ptype_raw = play.get("type") or {}
+                ptype = (ptype_raw.get("text", "") if isinstance(ptype_raw, dict)
+                         else str(ptype_raw))
+                pa = play.get("pointAfterAttempt") or {}
+                pa_text = pa.get("text", "") if isinstance(pa, dict) else ""
+                text = play.get("text") or ""
+                ptype_l = ptype.lower()
+                pa_l = pa_text.lower()
+                text_l = text.lower()
+                # Actual blocked kick/punt only. Do not treat "Illegal Block
+                # Above the Waist" penalties on a punt as a blocked kick.
+                blocked = (
+                    ptype_l in {"blocked punt", "blocked field goal",
+                                "blocked extra point", "blocked kick",
+                                "blocked pat"}
+                    or pa_l.strip().startswith("blocked")
+                    or re.search(r"\b(?:is|was|are) blocked\b", text_l)
+                    and any(k in text_l for k in
+                            ("punt", "field goal", "extra point", " pat"))
+                    or any(k in text_l for k in
+                           ("blocked kick", "blocked punt",
+                            "blocked field goal", "blocked pat"))
+                )
+                if not blocked:
+                    continue
+                abbr = ""
+                for part in play.get("teamParticipants", []) or []:
+                    if not isinstance(part, dict):
+                        continue
+                    if str(part.get("type", "")).lower() != "defense":
+                        continue
+                    ref = ((part.get("team") or {}).get("$ref") or "")
+                    abbr = team_ids.get(_team_id_from_ref(ref) or "", "")
+                    if abbr:
+                        break
+                if not abbr:
+                    text = play.get("text") or ""
+                    m = re.search(r"RECOVERED by ([A-Z]{2,3})-[A-Z]", text)
+                    if m:
+                        abbr = m.group(1).upper()
+                if not abbr:
+                    text = play.get("text") or ""
+                    m = re.search(r"blocked (?:by )?([A-Z]{2,3})-[A-Z]", text)
+                    if m:
+                        abbr = m.group(1).upper()
+                if abbr in counts:
+                    counts[abbr] += 1
+    return counts
+
+
 def parse_game(summary: dict) -> dict:
     """Flatten one ESPN summary into player stat lines + team context.
 
@@ -82,7 +170,9 @@ def parse_game(summary: dict) -> dict:
             except (TypeError, ValueError):
                 scores[abbr] = 0
     return {"players": players, "team_stats": team_stats, "scores": scores,
-            "scoring_plays": summary.get("scoringPlays", []), "teams": teams}
+            "scoring_plays": summary.get("scoringPlays", []),
+            "block_kicks": _count_block_kicks(summary, scores),
+            "teams": teams}
 
 
 def _cat(cats: dict, category: str, label: str) -> float:
@@ -236,6 +326,13 @@ def def_points(abbr: str, game: dict, scoring: dict) -> float:
             if allowed >= lo and (hi is None or allowed <= hi):
                 pts += value
                 break
+    # Blocked kicks/punts are not in scoringPlays (they score no points), so
+    # count them from the drive log (see _count_block_kicks). When we have
+    # that log, it is authoritative and the scoring-play loop must not add
+    # the same block twice.
+    blocks = game.get("block_kicks", {}).get(abbr, 0)
+    if blocks:
+        pts += blocks * d["block_kick"]
     for play in game["scoring_plays"]:
         if play.get("team", {}).get("abbreviation") != abbr:
             continue
@@ -244,7 +341,7 @@ def def_points(abbr: str, game: dict, scoring: dict) -> float:
             pts += d["td"]
         elif ttype == "Safety":
             pts += d["safety"]
-        elif ttype in _BLOCK_TYPES:
+        elif ttype in _BLOCK_TYPES and not blocks:
             pts += d["block_kick"]
         elif ttype == "Extra Point Returned":
             pts += d["xp_returned"]

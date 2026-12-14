@@ -86,6 +86,53 @@ def merge_report(path: str, report: dict) -> None:
     write_report(path, report)
 
 
+def update_roster(path: Path, team: str, rows: list) -> bool:
+    """Replace one team's roster in the league report, preserving all else.
+
+    Used by team_operator.py right after --apply submits moves, so the live
+    poller and web pick up the new slots without waiting for the next full
+    --all-rosters run. `captured_at` (the scoreboard snapshot time) is
+    deliberately left untouched: only `rosters_updated_at` is added, because
+    the live poller uses captured_at to decide whether the Yahoo scoreboard
+    is fresh for its drift check. A missing/corrupt report or rosters map
+    returns False and leaves the file untouched.
+    """
+    try:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    rosters = report.get("rosters")
+    if not isinstance(rosters, dict):
+        return False
+    clean = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        proj = row.get("proj")
+        clean.append({
+            "name": str(row.get("name") or ""),
+            "team": str(row.get("team") or ""),
+            "position": str(row.get("position") or ""),
+            "slot": str(row.get("slot") or ""),
+            "injury_status": str(row.get("injury_status") or ""),
+            "proj": float(proj) if isinstance(proj, (int, float)) else 0.0,
+        })
+    rosters[team] = clean
+    report["rosters_updated_at"] = datetime.now(timezone.utc).isoformat()
+    target = Path(path)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.",
+                                   suffix=".tmp", text=True)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
+
+
 def append_audit(path: str, report: dict) -> None:
     """Append the report as one JSON line (season history of snapshots).
 

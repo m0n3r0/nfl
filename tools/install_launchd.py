@@ -11,6 +11,10 @@ Agents:
                ALL pages native — fantasy + prediction-engine analytics
                from local artifacts. Build first: cd rust && cargo build --release
   livepoints   ESPN live-points poller (tools/live_points.py --loop)
+  league-roster  full --all-rosters refresh every 30 min on game days
+               (Mon/Tue/Fri 02:00-13:59) via tools/roster_refresh.py; the
+               crontab game-day entries historically used --light (no
+               roster reads), which left the live lineup stale.
   predreport   prediction-engine artifact producer (tools/predictions_report.py):
                daily 06:12 JST + Wed 21:05, writes data/web/*.json that the
                analytics pages read. Replaces the old Flask web backend.
@@ -19,13 +23,14 @@ Agents:
 from __future__ import annotations
 
 import argparse
+import os
 import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENTS = ("browser", "web", "livepoints", "predreport")
+AGENTS = ("browser", "web", "livepoints", "league-roster", "predreport")
 
 
 def template_path(agent: str, repo_root: Path = ROOT) -> Path:
@@ -45,16 +50,40 @@ def render(agent: str = "browser", repo_root: Path = ROOT) -> dict:
     return plistlib.loads(text.encode())
 
 
+def _reload(agent: str, dest: Path) -> None:
+    """Reload a LaunchAgent with the modern bootout/bootstrap pair.
+
+    The old ``launchctl unload``/``load`` pair is deprecated and can fail with
+    EIO on jobs that are not loaded (or already loaded), which made re-runs
+    print a scary error even though the install succeeded. bootout is a
+    no-op-ish when the job is absent; bootstrap validates the plist and fails
+    loudly if it is malformed.
+    """
+    label = f"com.fdnation.{agent}"
+    domain = f"gui/{os.getuid()}"
+
+    def run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["launchctl", *args], capture_output=True,
+                              text=True, check=False)
+
+    run(["bootout", f"{domain}/{label}"])
+    result = run(["bootstrap", domain, str(dest)])
+    if result.returncode != 0:
+        # It may still be loaded from an older installer; retry once.
+        run(["bootout", f"{domain}/{label}"])
+        result = run(["bootstrap", domain, str(dest)])
+    if result.returncode != 0:
+        raise RuntimeError(f"launchctl bootstrap failed: {result.stderr.strip()}")
+
+
 def install(agent: str = "browser", load: bool = True) -> Path:
     """Write the rendered plist and (re)load it with launchctl."""
     rendered = render(agent)
     dest = dest_path(agent)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        subprocess.run(["launchctl", "unload", str(dest)], check=False)
     dest.write_bytes(plistlib.dumps(rendered))
     if load:
-        subprocess.run(["launchctl", "load", str(dest)], check=True)
+        _reload(agent, dest)
     return dest
 
 
@@ -67,7 +96,11 @@ def main() -> int:
     if sys.platform != "darwin":
         print("launchd agents are macOS-only", file=sys.stderr)
         return 2
-    dest = install(args.agent, load=not args.no_load)
+    try:
+        dest = install(args.agent, load=not args.no_load)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(f"installed {dest}")
     return 0
 

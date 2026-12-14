@@ -292,20 +292,33 @@ def write_artifact(artifact: dict, path: Path = ARTIFACT) -> None:
             }) + "\n")
 
 
-def _next_window(events: list[dict]) -> float:
-    """Seconds until the next scheduled kickoff (capped for safety)."""
-    now = datetime.now(timezone.utc)
+def _next_window(events: list[dict], now: datetime | None = None) -> float:
+    """Seconds until the next scheduled kickoff (capped for safety).
+
+    Wakes every 10s in the final 30s so the first live cycle lands
+    immediately after kickoff. If kickoff time has passed but ESPN still
+    says "pre" (state lag/delay), poll quickly for a few minutes, then
+    every 60s, instead of sleeping until the next scheduled kickoff.
+    """
+    now = now or datetime.now(timezone.utc)
     starts = []
+    late = []
     for e in events:
         try:
             ts = datetime.fromisoformat(str(e["date"]).replace("Z", "+00:00"))
         except (ValueError, KeyError):
             continue
-        if ts > now and e["state"] == "pre":
+        if e["state"] != "pre":
+            continue
+        if ts > now:
             starts.append((ts - now).total_seconds())
+        else:
+            late.append((now - ts).total_seconds())
+    if late:
+        return 10.0 if max(late) <= 600 else 60.0
     if not starts:
         return 900.0
-    return max(60.0, min(min(starts) - 120.0, 900.0))
+    return max(10.0, min(min(starts) - 30.0, 900.0))
 
 
 def archive_if_final(artifact: dict, dirpath: Path = ROOT / "logs") -> Path | None:

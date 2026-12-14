@@ -16,6 +16,7 @@ import argparse
 import fcntl
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,12 +29,13 @@ from src import corpus as corpus_mod, ingest, jev, pins as pins_mod, projections
 from src.config import league_preset  # noqa: E402
 from yahoo.browser import BrowserError  # noqa: E402
 from yahoo.cdp import CdpClient, CdpError  # noqa: E402
-from yahoo.league import LeagueWafBlocked, matchup  # noqa: E402
+from yahoo.league import LeagueWafBlocked, matchup, my_roster  # noqa: E402
 from yahoo.lineup import LineupError, YahooLineupOperator  # noqa: E402
 from yahoo.recommend import apply_schedule_locks, monitor_report, propose_lineup  # noqa: E402
 from yahoo.team import BASE, TEAM_PATH, YahooTeamReader, find_team_target  # noqa: E402
 from yahoo.wire import WireScanBlocked, rank_targets, scan_available  # noqa: E402
 
+import league_report  # noqa: E402  # tools/league_report.py
 import preflight as preflight_mod  # noqa: E402  # tools/preflight.py
 
 AUDIT_LOG = ROOT / "logs" / "team-operator.jsonl"
@@ -168,6 +170,30 @@ def run(args) -> dict:
             try:
                 receipt = YahooLineupOperator(client).apply(proposal.moves)
                 report["applied"] = receipt.as_dict()
+                # Persist the new slots immediately: re-read our roster and
+                # patch logs/league-report.json so the live poller/web do not
+                # keep using the pre-move roster until the next full run.
+                try:
+                    client.navigate(
+                        f"{BASE}{TEAM_PATH}",
+                        lambda url: url.rstrip("/").endswith(TEAM_PATH), 25)
+                    time.sleep(2)
+                    fresh = list(my_roster(client))
+                    if league_report.update_roster(ROOT / "logs" / "league-report.json",
+                                     snapshot.team_name, fresh):
+                        report["roster_synced"] = True
+                    else:
+                        report["roster_sync_error"] = \
+                            "league-report.json has no rosters map"
+                        print("warning: roster sync skipped "
+                              "(no rosters map)", file=sys.stderr)
+                except Exception as exc:  # noqa: BLE001
+                    # The lineup is applied; a late roster sync must not
+                    # roll the run back. The next full --all-rosters run
+                    # (and the nightly one) recovers the report.
+                    report["roster_sync_error"] = str(exc)
+                    print(f"warning: roster sync failed: {exc}",
+                          file=sys.stderr)
             except LineupError as exc:
                 report["status"] = "lineup_halted"
                 report["error"] = str(exc)

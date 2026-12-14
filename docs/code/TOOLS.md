@@ -44,6 +44,11 @@ JSON report + one audit line per run.
   optional `--jev N` advisory blocks (fail-soft) → report.
 - `--apply` submits ONLY the recommended lineup moves via the verified
   lineup operator; refuses when `--week` disagrees with Yahoo's week.
+  After a successful apply it re-reads our roster and patches
+  `logs/league-report.json` through `league_report.update_roster()` (keeping
+  `captured_at`, adding `rosters_updated_at`) so the live poller/web see the
+  new slots immediately instead of waiting for the next full snapshot.
+  A failed sync is logged but does not roll back the applied lineup.
 - WAF block → `status: waf_blocked`, abort, skip tab restore.
 - `_audit()` appends to `logs/team-operator.jsonl` (the web's /team and
   /cron pages read this).
@@ -81,7 +86,13 @@ flowchart TD
 ## league_report.py — the league snapshot robot
 
 Nightly `--all-rosters` (21:19) **and game-day windows** (Tue/Fri/Mon :05/:35),
-both full reads paced 10s apart for the WAF.
+both full reads paced 10s apart for the WAF. The `com.fdnation.league-roster`
+launchd job (`tools/roster_refresh.py`) runs the same full read every 30 min
+inside those windows, so the roster map cannot go stale while the crontab is
+edited/offline. The crontab game-day entries must use `--all-rosters`
+(see `tools/crontab.template`), **not** `--light` — a light run refreshes the
+scoreboard but deliberately keeps the last full roster map, which is what
+made live totals drift from Yahoo after lineup moves.
 
 - Full: standings + scoreboard + matchup + **all 10 rosters** (9 paced
   opponent reads with `--roster-delay` 10s + 2s settle; our own via
@@ -126,6 +137,10 @@ requests → zero WAF risk). Polite by construction:
 - `compute_week()` — `live_scoring.compute_game` per game → player/DEF
   points; `load_rosters()` reads the LOCAL Yahoo snapshot (never live);
   `team_totals()` sums starters only.
+- Blocked kicks/punts are counted from the drive play log
+  (`parse_game` → `block_kicks`); ESPN's `scoringPlays` omits no-point
+  blocks, and an "Illegal Block Above the Waist" penalty on a punt is not
+  a blocked kick. This was the remaining 2.00 DEF gap on CLE/SEA in week 14.
 - `reconcile()` — vs a FRESH (≤3 min) light-cron snapshot; diff > 0.5 →
   `drift=true` (UI shows Yahoo's verified number).
 - `write_artifact()` atomic → `logs/live-points.json` (nfl-webd watches

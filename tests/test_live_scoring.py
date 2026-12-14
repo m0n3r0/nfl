@@ -16,9 +16,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.live_scoring import (  # noqa: E402
-    compute_game, def_key_for, def_points, defensive_points_allowed,
-    fg_tier_points, load_scoring, norm_name, offense_points, parse_game,
-    play_extras,
+    _count_block_kicks, compute_game, def_key_for, def_points,
+    defensive_points_allowed, fg_tier_points, load_scoring, norm_name,
+    offense_points, parse_game, play_extras,
 )
 
 FIX = Path(__file__).parent / "fixtures" / "live_scoring"
@@ -118,10 +118,13 @@ def test_fg_tier_boundaries(scoring):
     assert fg_tier_points(63, scoring) == 5
 
 
-def _game(players=None, team_stats=None, scores=None, plays=None):
+def _game(players=None, team_stats=None, scores=None, plays=None,
+          block_kicks=None):
     return {"players": players or {}, "team_stats": team_stats or {},
             "scores": scores or {"A": 0, "B": 0},
-            "scoring_plays": plays or [], "teams": {"A": "Team A", "B": "Team B"}}
+            "scoring_plays": plays or [],
+            "block_kicks": block_kicks or {},
+            "teams": {"A": "Team A", "B": "Team B"}}
 
 
 def test_def_pick_six_excluded_from_points_allowed(scoring):
@@ -218,3 +221,57 @@ def test_play_extras_failed_conversion_ignored():
     ])
     extras = play_extras(g)
     assert extras["two_pt"] == {"y": 1, "x": 1, "z": 1}
+
+
+def test_count_block_kicks_ignores_illegal_block_penalty():
+    """Only real blocked kicks/punts score for the DEF; an 'Illegal Block
+    Above the Waist' penalty on a punt is not a blocked kick (regression:
+    the first detector counted MIN's punt penalty as a block)."""
+    summary = {
+        "header": {"competitions": [{"competitors": [
+            {"team": {"id": "5", "abbreviation": "CLE"}},
+            {"team": {"id": "1", "abbreviation": "ATL"}},
+            {"team": {"id": "26", "abbreviation": "SEA"}},
+            {"team": {"id": "19", "abbreviation": "NYG"}},
+            {"team": {"id": "16", "abbreviation": "MIN"}},
+        ]}]},
+        "drives": {"previous": [{"plays": [
+            {"type": {"text": "Blocked Punt"},
+             "text": "J.Stout punt is BLOCKED by I.Charles, "
+                     "RECOVERED by SEA-I.Charles at NYG 32",
+             "teamParticipants": [
+                 {"type": "defense", "team": {"$ref": "https://x/teams/26/"}},
+                 {"type": "offense", "team": {"$ref": "https://x/teams/19/"}},
+             ]},
+            {"type": {"text": "Punt"},
+             "text": "M.Wishnowsky punts 46 yards to MIN 19. PENALTY on "
+                     "MIN-B.Murphy, Illegal Block Above the Waist, 9 yards",
+             "teamParticipants": [
+                 {"type": "offense", "team": {"$ref": "https://x/teams/17/"}},
+                 {"type": "defense", "team": {"$ref": "https://x/teams/16/"}},
+             ]},
+            {"type": "Passing Touchdown",
+             "text": "Touchdown. J.Moody extra point is Blocked (S.Kamara). "
+                     "A.Huntington recovered the blocked kick.",
+             "pointAfterAttempt": {"text": "Blocked PAT"},
+             "teamParticipants": [
+                 {"type": "offense", "team": {"$ref": "https://x/teams/1/"}},
+                 {"type": "defense", "team": {"$ref": "https://x/teams/5/"}},
+             ]},
+        ]}]},
+    }
+    scores = {"CLE": 0, "ATL": 0, "SEA": 0, "NYG": 0, "MIN": 0}
+    assert _count_block_kicks(summary, scores) == {
+        "CLE": 1, "ATL": 0, "SEA": 1, "NYG": 0, "MIN": 0,
+    }
+
+
+def test_def_points_includes_block_kick_from_drive_log(scoring):
+    players = {"defender": {"display": "Defender", "team": "A",
+                           "cats": {"defensive": {"SACKS": "1"}}}}
+    g = _game(players=players,
+              team_stats={"B": {"sacksYardsLost": "1-10", "fumblesLost": "0"}},
+              scores={"A": 27, "B": 13},
+              block_kicks={"A": 1, "B": 0})
+    # 1 sack + 1 block kick + PA 13 tier (4) = 7
+    assert def_points("A", g, scoring) == 7.0

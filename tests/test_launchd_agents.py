@@ -1,4 +1,4 @@
-"""Render checks for the launchd agent templates (browser + web)."""
+"""Render checks for the launchd agent templates (browser + web + roster)."""
 
 import sys
 
@@ -61,3 +61,44 @@ def test_livepoints_template_renders_loop_poller():
     assert flag == "--loop"
     assert "@REPO_ROOT@" not in script
     assert plist["StandardOutPath"].endswith("logs/live-points.log")
+
+
+def test_league_roster_template_renders_full_refresh_loop():
+    plist = install_launchd.render("league-roster")
+    assert plist["Label"] == "com.fdnation.league-roster"
+    assert plist["StartInterval"] == 1800
+    python, script = plist["ProgramArguments"]
+    assert python.endswith(".venv/bin/python")
+    assert script.endswith("tools/roster_refresh.py")
+    assert "@REPO_ROOT@" not in script
+    assert plist["StandardOutPath"].endswith("logs/roster-refresh.log")
+
+
+def test_install_reloads_with_bootout_and_bootstrap(monkeypatch, tmp_path):
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return Result()
+
+    monkeypatch.setattr(install_launchd.subprocess, "run", fake_run)
+    monkeypatch.setattr(install_launchd.os, "getuid", lambda: 501)
+    monkeypatch.setattr(
+        install_launchd, "dest_path",
+        lambda agent: tmp_path / f"{agent}.plist",
+    )
+
+    dest = install_launchd.install("league-roster", load=True)
+
+    assert calls[0] == [
+        "launchctl", "bootout", "gui/501/com.fdnation.league-roster"
+    ]
+    assert calls[1][:2] == ["launchctl", "bootstrap"]
+    assert calls[1][2:] == ["gui/501", str(dest)]
+    assert all(call[:2] != ["launchctl", "unload"] for call in calls)
+    assert dest.exists()

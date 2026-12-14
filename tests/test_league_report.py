@@ -372,3 +372,40 @@ def test_append_audit_appends_stamped_lines(tmp_path):
     first, second = (json.loads(l) for l in lines)
     assert first["standings"] == [] and "captured_at" in first
     assert second["standings"] == [{"team": "X"}]
+
+
+def test_update_roster_replaces_one_team_and_preserves_captured_at(tmp_path):
+    path = tmp_path / "league-report.json"
+    roster_a = [{"name": "Old A", "team": "SF", "position": "QB",
+                 "slot": "BN", "injury_status": "", "proj": 1.0}]
+    roster_b = [{"name": "Old B", "team": "MIN", "position": "QB",
+                 "slot": "QB", "injury_status": "", "proj": 2.0}]
+    report = {
+        "captured_at": "2026-12-14T00:00:00+00:00",
+        "scoreboard": [{"team1": "A", "team2": "B",
+                        "score1": 1.0, "score2": 2.0}],
+        "rosters": {"A": roster_a, "B": roster_b},
+    }
+    path.write_text(json.dumps(report))
+
+    fresh = [{"name": "New A", "team": "SF", "position": "QB",
+              "slot": "QB", "injury_status": "Q", "proj": 20.5}]
+    assert league_report.update_roster(path, "A", fresh) is True
+
+    updated = json.loads(path.read_text())
+    assert updated["captured_at"] == report["captured_at"]
+    assert updated["rosters"]["A"] == [{
+        "name": "New A", "team": "SF", "position": "QB", "slot": "QB",
+        "injury_status": "Q", "proj": 20.5,
+    }]
+    assert updated["rosters"]["B"] == roster_b
+    assert updated["rosters_updated_at"] > report["captured_at"]
+
+
+def test_update_roster_without_rosters_map_is_noop(tmp_path):
+    path = tmp_path / "league-report.json"
+    path.write_text(json.dumps({"captured_at": "2026-12-14T00:00:00+00:00"}))
+    assert league_report.update_roster(
+        path, "A", [{"name": "X", "team": "SF", "position": "QB",
+                     "slot": "QB", "injury_status": "", "proj": 1.0}]) is False
+    assert json.loads(path.read_text()) == {"captured_at": "2026-12-14T00:00:00+00:00"}

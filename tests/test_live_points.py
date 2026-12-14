@@ -88,9 +88,29 @@ def test_next_window_caps_and_floors():
     now = datetime.now(timezone.utc)
     soon = {"date": (now + timedelta(seconds=300)).isoformat(), "state": "pre"}
     far = {"date": (now + timedelta(hours=5)).isoformat(), "state": "pre"}
-    assert live_points._next_window([soon]) == pytest.approx(180.0, abs=1)
+    assert live_points._next_window([soon]) == pytest.approx(270.0, abs=1)
     assert live_points._next_window([far]) == 900.0  # capped
     assert live_points._next_window([]) == 900.0
+
+
+def test_next_window_wakes_every_10s_before_kickoff():
+    now = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+    assert live_points._next_window(
+        [{"date": "2026-12-14T01:00:40Z", "state": "pre"}], now=now) == 10.0
+    assert live_points._next_window(
+        [{"date": "2026-12-14T01:00:20Z", "state": "pre"}], now=now) == 10.0
+    assert live_points._next_window(
+        [{"date": "2026-12-14T01:20:00Z", "state": "pre"}], now=now) == 900.0
+
+
+def test_next_window_polls_after_kickoff_while_still_pre():
+    now = datetime(2026, 12, 14, 1, 20, tzinfo=timezone.utc)
+    # Kickoff just passed but ESPN still says pre: don't sleep 900s.
+    assert live_points._next_window(
+        [{"date": "2026-12-14T01:20:00Z", "state": "pre"}], now=now) == 10.0
+    # Still pre 20 minutes late: keep checking, but less aggressively.
+    assert live_points._next_window(
+        [{"date": "2026-12-14T01:00:00Z", "state": "pre"}], now=now) == 60.0
 
 
 def test_clamp_interval_floor():
