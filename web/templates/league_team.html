@@ -4,6 +4,8 @@
 <style>
   .tv-logo { width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
              vertical-align: middle; margin-right: 8px; border: 1px solid var(--border-strong); }
+  .team-player-img { width: 32px; height: 32px; object-fit: cover; border-radius: 50%;
+                     vertical-align: middle; margin-right: 8px; background: var(--pill-bg); }
 </style>
 <h1>{% if logo %}<img class="tv-logo" src="{{ logo }}" alt="">{% endif %}{{ name }}</h1>
 {% include "team_picker.html" %}
@@ -53,7 +55,8 @@
   <table>
     <tr><th>Slot</th><th>Player</th><th>Team</th><th>Pos</th><th>Status</th></tr>
     {% for p in roster %}
-    <tr><td>{{ p.slot }}</td><td>{{ p.name }}</td><td>{{ p.team }}</td>
+    <tr><td>{{ p.slot }}</td><td>{% if p.image %}<img class="team-player-img" src="{{ p.image }}" alt="{{ p.name }}"
+                 loading="lazy" onerror="this.style.display='none'">{% endif %}{{ p.name }}</td><td>{{ p.team }}</td>
         <td>{{ p.position }}</td><td class="muted">{{ p.injury_status }}</td></tr>
     {% endfor %}
   </table>

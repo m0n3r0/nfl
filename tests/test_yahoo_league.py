@@ -116,6 +116,19 @@ def test_opponent_roster_reads_rows_and_blocks_own_team():
         opponent_roster(client, "2")
 
 
+def test_opponent_roster_keeps_headshot_image():
+    client = Client({"yahoo-league-opponent-roster": {
+        "path": "/f1/1329011/7",
+        "rows": [{"name": "Some Player", "team": "KC", "position": "RB",
+                  "slot": "RB", "injury_status": "", "proj": 12.5,
+                  "image": "https://example.com/player.png"}],
+    }})
+
+    rows = opponent_roster(client, "7")
+
+    assert rows[0]["image"] == "https://example.com/player.png"
+
+
 def test_opponent_roster_proj_tolerates_missing_or_junk():
     client = Client({"yahoo-league-opponent-roster": {
         "path": "/f1/1329011/7",

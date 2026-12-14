@@ -409,13 +409,15 @@ struct MatchupEntry {
     fan_pts: Option<f64>,
     note: String,
     game_info: String,
+    image: String,
 }
 
 impl MatchupEntry {
     fn to_json(&self) -> Value {
         json!({"name": self.name, "team": self.team, "position": self.position,
                "slot": self.slot, "proj": self.proj, "fan_pts": self.fan_pts,
-               "note": self.note, "game_info": self.game_info})
+               "note": self.note, "game_info": self.game_info,
+               "image": self.image})
     }
     fn is_bench(&self) -> bool {
         matches!(self.slot.as_str(), "BN" | "IR" | "IL")
@@ -721,6 +723,7 @@ fn matchup_side(
                             slot,
                             proj: p.get("proj_week").and_then(Value::as_f64),
                             note: artifacts::as_display_string(p.get("note")),
+                            image: artifacts::as_display_string(p.get("image")),
                         }
                     })
                     .collect(),
@@ -746,6 +749,7 @@ fn matchup_side(
                     // null for bye players / older artifacts.
                     proj: p.get("proj").and_then(Value::as_f64),
                     note: artifacts::as_display_string(p.get("injury_status")),
+                    image: artifacts::as_display_string(p.get("image")),
                 }
             })
             .collect(),

@@ -41,6 +41,9 @@
   .tv th.right { text-align: left; }
   .tv-name { font-weight: 600; display: block; overflow: hidden;
              text-overflow: ellipsis; white-space: nowrap; }
+  .tv-player-wrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .tv-player-img { width: 28px; height: 28px; object-fit: cover; border-radius: 50%;
+                   flex: none; background: var(--pill-bg); }
   .tv-teampos { font-size: 11px; color: var(--muted); display: block; }
   .tv-game { font-size: 11px; color: var(--muted); display: block; overflow: hidden;
              text-overflow: ellipsis; white-space: nowrap; }
@@ -78,7 +81,7 @@
     .tv-game { display: none; }
   }
 </style>
-{% macro player(p, side) %}{% if p %}<span class="tv-name">{{ p.name }}</span><span class="tv-teampos">{% if p.team %}{{ p.team }}{% endif %}{% if p.team and p.position %} - {% endif %}{% if p.position %}{{ p.position }}{% endif %}</span>{% if p.game_info %}<span class="tv-game">{{ p.game_info }}</span>{% endif %}{% else %}<span class="tv-empty">—</span>{% endif %}{% endmacro %}
+{% macro player(p, side) %}{% if p %}<span class="tv-player-wrap">{% if p.image %}<img class="tv-player-img" src="{{ p.image }}" alt="{{ p.name }}" loading="lazy" onerror="this.style.display='none'">{% endif %}<span class="tv-name">{{ p.name }}</span></span><span class="tv-teampos">{% if p.team %}{{ p.team }}{% endif %}{% if p.team and p.position %} - {% endif %}{% if p.position %}{{ p.position }}{% endif %}</span>{% if p.game_info %}<span class="tv-game">{{ p.game_info }}</span>{% endif %}{% else %}<span class="tv-empty">—</span>{% endif %}{% endmacro %}
 {% macro num(v) %}{% if v is not none %}{{ "%.2f"|format(v) }}{% else %}<span class="tv-empty">–</span>{% endif %}{% endmacro %}
 {% macro note(p) %}{% if p and p.note %}<span class="tv-note">{{ p.note }}</span>{% else %}<span class="tv-empty">–</span>{% endif %}{% endmacro %}
 {% macro fanattrs(p) %}{% if p and p.slot == 'DEF' %}data-live-fanpts-def="{{ p.name }}"{% elif p %}data-live-fanpts="{{ p.name }}"{% endif %}{% endmacro %}

@@ -365,9 +365,16 @@ _ROSTER_JS = r'''/* yahoo-league-opponent-roster */ (() => {
     const projCell = (ptsCell && ptsCell.colSpan === 1) ? ptsCell.nextElementSibling : null;
     const projText = projCell?.innerText?.trim() || '';
     const proj = /^\d+(\.\d+)?$/.test(projText) ? parseFloat(projText) : null;
-    return {name: link?.title || link?.innerText?.trim() || '',
+    const name = link?.title || link?.innerText?.trim() || '';
+    // Same headshot source as the authorized team page: the large
+    // nfl_cutout image in the row (alt match, else largest).
+    const headshots = [...row.querySelectorAll('img[src*="nfl_cutout/players_l/"]')]
+      .sort((a, b) => (b.naturalWidth || 0) - (a.naturalWidth || 0));
+    const head = headshots.find(i => i.alt === name) || headshots[0];
+    return {name,
             team: teamPos?.[1] || '', position: teamPos?.[2] || '',
-            slot, injury_status: status, proj};
+            slot, injury_status: status, proj,
+            image: head ? (head.currentSrc || head.src) : ''};
   });
   return {path: location.pathname.replace(/\/$/, ''), rows};
 })()'''
