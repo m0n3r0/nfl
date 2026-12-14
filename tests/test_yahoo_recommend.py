@@ -56,6 +56,20 @@ def proposed_slot(proposal, yahoo_id):
     return next(p.proposed_slot for p in proposal.plan if p.yahoo_id == yahoo_id)
 
 
+def test_plan_carries_player_image():
+    base = snapshot()
+    roster = tuple(
+        replace(p, image="https://example.com/player.png")
+        if p.yahoo_id == "1" else p
+        for p in base.roster
+    )
+    proposal = propose_lineup(replace(base, roster=roster), projections(BASE), week=1)
+
+    row = next(p for p in proposal.plan if p.yahoo_id == "1")
+    assert row.image == "https://example.com/player.png"
+    assert all(p.image == "" for p in proposal.plan if p.yahoo_id != "1")
+
+
 def test_bench_outranks_starter_triggers_swap():
     values = dict(BASE, **{"Wr Bench": 16.0, "Wr Two": 8.0})
     proposal = propose_lineup(snapshot(), projections(values), week=1)

@@ -43,6 +43,7 @@ class PlayerPlan:
     proposed_slot: str
     proj_week: float | None
     note: str = ""
+    image: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -273,6 +274,7 @@ def propose_lineup(snapshot: TeamSnapshot, projections: pd.DataFrame, week: int,
             yahoo_id=p.yahoo_id, name=p.name, position=p.position,
             current_slot=p.slot, proposed_slot=proposed.get(p.yahoo_id, p.slot),
             proj_week=evaluated[p.yahoo_id], note=notes[p.yahoo_id],
+            image=p.image,
         )
         for p in snapshot.roster
     )

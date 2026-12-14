@@ -49,6 +49,7 @@ class RosterPlayer:
     injury_status: str
     game: str
     locked: bool = False
+    image: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -146,6 +147,7 @@ def _parse_payload(payload: Any) -> TeamSnapshot:
             injury_status=str(row.get("injury_status") or "").upper(),
             game=str(row.get("game") or "").strip(),
             locked=bool(row.get("locked")),
+            image=str(row.get("image") or ""),
         ))
     if not 15 <= len(roster) <= 17:
         raise TeamReadError(f"expected 15-17 roster players including IR, found {len(roster)}")
@@ -208,11 +210,19 @@ class YahooTeamReader:
                   || (SLOT_RE.test(firstCell) ? firstCell : '');
                 const status = row.querySelector('.ysf-player-status')?.innerText?.trim() || '';
                 const game = row.querySelector('.ysf-game-status a')?.innerText?.trim() || '';
+                const name = link?.title || link?.innerText?.trim() || '';
+                // Yahoo's large roster headshot is the cutout image; the row
+                // can also carry a smaller "Photo of ..." variant, so pick the
+                // largest nfl_cutout image (or the one whose alt matches).
+                const headshots = [...row.querySelectorAll('img[src*="nfl_cutout/players_l/"]')]
+                  .sort((a, b) => (b.naturalWidth || 0) - (a.naturalWidth || 0));
+                const head = headshots.find(i => i.alt === name) || headshots[0];
                 return {
                   yahoo_id: link?.dataset?.ysPlayerid || select?.name || '',
-                  name: link?.title || link?.innerText?.trim() || '',
+                  name,
                   team: teamPos?.[1] || '', position: teamPos?.[2] || '',
                   slot, injury_status: status, game, locked: !editable,
+                  image: head ? (head.currentSrc || head.src) : '',
                 };
               }).filter(row => row.yahoo_id || row.name);
               const matchup = body.match(/Week\s+\d+\s+vs\s+[^\n]+/i)?.[0] || '';

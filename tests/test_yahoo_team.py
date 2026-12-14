@@ -48,6 +48,15 @@ def test_parse_authoritative_team_snapshot():
     assert snapshot.roster[0].injury_status == "Q"
 
 
+def test_parses_player_headshot_image():
+    current = payload()
+    current["roster"][0]["image"] = "https://example.com/purdy.png"
+    snapshot = _parse_payload(current)
+
+    assert snapshot.roster[0].image == "https://example.com/purdy.png"
+    assert snapshot.roster[1].image == ""
+
+
 def test_rejects_identity_failure():
     current = payload()
     current["identity"]["team"] = False
