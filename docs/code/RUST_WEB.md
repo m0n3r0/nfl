@@ -151,6 +151,10 @@ the producer command), never an error stack or fake data.
 - `api_predictions` / `api_modelcard` — JSON straight from artifacts.
   `api_big_game` uses the same snapshot selection as the HTML page, returning
   404 for an unavailable cutoff rather than substituting the latest.
+- Latest forecasts and dashboard requests queue a single `.forecast-request`
+  for `com.fdnation.predlive`. `/api/prediction-status` is a no-store,
+  read-only status and scoreboard API. Open tabs reload only on a change to
+  their forecast or dashboard publication token; replays stay pinned.
 - `read_section` — tolerant JSON read (missing/corrupt → None → notice).
 
 ```mermaid

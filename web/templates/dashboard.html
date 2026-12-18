@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>{{ season }} NFL prediction dashboard</h1>
-    <p class="page-sub">Game forecasts, playoff results and fantasy projections{% if generated_at %} · Updated {{ generated_at[:10] }} {{ generated_at[11:16] }} UTC{% endif %}</p>
+    <p class="page-sub">Game forecasts and playoff results{% if generated_at %} · Backtests &amp; fantasy projections as of {{ generated_at[:10] }} {{ generated_at[11:16] }} UTC{% endif %}</p>
   </div>
   <nav class="toolbar" aria-label="Dashboard sections">
     <a class="btn" href="/predictions">Super Bowl &amp; weekly picks</a>
@@ -15,6 +15,7 @@
   </nav>
 </div>
 
+{% include "_forecast_live.html" %}
 {% if big_game and big_game.predicted_winner %}
 {% set winner = big_game.predicted_winner %}
 {% set m = big_game.projected_matchup %}
@@ -33,7 +34,7 @@
   </div>
 </section>
 {% endif %}
-{% if season_summary and season_summary.refresh_failed %}
+{% if season_summary and season_summary.refresh_failed and refresh.stale %}
 <p class="notice">The last source refresh failed. Some results or player statistics may be out of date.</p>
 {% elif season_summary and season_summary.coverage and season_summary.coverage.complete is false %}
 <p class="notice">Some finals still lack play-by-play or quarterback statistics. The ratings may lag the standings.</p>

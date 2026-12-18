@@ -244,8 +244,9 @@ Not cron: the **live-points agent** (`com.fdnation.livepoints` launchd,
 `tools/live_points.py --loop`) polls ESPN every ~10s during games and pushes
 Yahoo-exact points to the web UI over WebSocket; the **predreport agent**
 (`com.fdnation.predreport`, `tools/predictions_report.py`) recomputes the
-prediction-engine artifacts daily (06:12 JST + Wed 21:05) so the analytics
-pages stay fast; the **web stack** itself (`com.fdnation.web` = nfl-webd
+batch analytics daily (06:12 JST + Wed 21:05). The **predlive agent**
+(`com.fdnation.predlive`) handles shared data checks on visits, every minute
+during games and on finals. The **web stack** itself (`com.fdnation.web` = nfl-webd
 :5000 serving ALL pages natively) also runs under launchd. Public HTTPS is
 Tailscale Funnel (`tailscale funnel --bg 5000`), not a launchd agent.
 

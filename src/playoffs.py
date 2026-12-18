@@ -232,7 +232,7 @@ def predict_big_game(
     if n_sims <= 0:
         raise ValueError("n_sims must be positive")
     if games is None:
-        games = ingest.load_schedule(season=season)
+        games = ingest.forecast_games(season=season)
     if "game_type" not in games:
         games = games.assign(game_type="REG")
     games = games[games.game_type.isin(strength.GAME_TYPES)]

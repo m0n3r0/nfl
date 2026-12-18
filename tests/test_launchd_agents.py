@@ -46,6 +46,17 @@ def test_predreport_template_renders_calendar_producer():
     assert plist["StandardOutPath"].endswith("logs/predictions-report.log")
 
 
+def test_predlive_template_is_a_single_supervised_worker():
+    plist = install_launchd.render("predlive")
+    assert plist["Label"] == "com.fdnation.predlive"
+    assert plist["KeepAlive"] and plist["RunAtLoad"]
+    python, script, flag = plist["ProgramArguments"]
+    assert python.endswith(".venv/bin/python")
+    assert script.endswith("/tools/prediction_live.py") and flag == "--loop"
+    assert "@REPO_ROOT@" not in script
+    assert plist["ThrottleInterval"] >= 10
+
+
 def test_unknown_agent_rejected():
     with pytest.raises(ValueError, match="unknown agent"):
         install_launchd.render("nope")

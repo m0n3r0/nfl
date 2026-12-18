@@ -1,0 +1,100 @@
+{# Shared status widget. Score updates are independent of the pregame picks.
+   A changed publication token fetches this same URL (including its filters). #}
+<style>
+  .feed { border:1px solid var(--border-strong); border-radius:10px; padding:10px 14px; margin:0 0 14px; background:var(--surface); font-size:12px; }
+  .feed-top { display:flex; gap:6px 16px; flex-wrap:wrap; align-items:center; color:var(--text-soft); }
+  .feed-state { color:var(--win); font-weight:700; }
+  .feed-state::before { content:'●'; margin-right:6px; }
+  .feed-state[data-tone="working"] { color:var(--link); }
+  .feed-state[data-tone="warning"] { color:var(--loss); }
+  .feed-board { display:flex; gap:8px; flex-wrap:wrap; }
+  .feed-game { display:flex; flex-direction:column; gap:3px; padding:8px 12px; background:var(--surface-2); border-radius:7px; margin-top:10px; color:var(--text-soft); }
+  .feed-game b { color:var(--text-strong); font-size:14px; }
+  .feed-note { display:block; color:var(--text-soft); line-height:1.5; margin-top:6px; }
+  .feed-note:empty { display:none; }
+</style>
+<section class="feed" id="forecast-feed" aria-label="Forecast freshness" data-revision="{{ refresh.revision }}" {% if nav_active == 'dashboard' or page == 'Dashboard' %}data-dashboard="{{ refresh.dashboard_revision }}"{% endif %}>
+  <div class="feed-top">
+    <span role="status" class="feed-state" data-tone="working">Checking for updates…</span>
+    <span id="feed-checked">{% if refresh.last_success_at %}Last successful check {{ refresh.last_success_at[:10] }} {{ refresh.last_success_at[11:19] }} UTC{% endif %}</span>
+    {% if big_game and big_game.generated_at %}<span>Forecast updated <time id="feed-built" datetime="{{ big_game.generated_at }}">{{ big_game.generated_at[:10] }} {{ big_game.generated_at[11:19] }} UTC</time></span>{% endif %}
+  </div>
+  <div class="feed-board"></div>
+  <span class="feed-note" id="feed-note"></span>
+  {% if season_summary and season_summary.provisional_finals %}<span class="feed-note">Includes {{ season_summary.provisional_finals }} ESPN final{{ 's' if season_summary.provisional_finals != 1 else '' }} pending nflverse confirmation. Team records and title odds have been updated.</span>{% endif %}
+  <noscript>Automatic updates require JavaScript. Reload this page to see the latest forecast.</noscript>
+</section>
+<script>
+(function () {
+  const shortTime = value => new Date(value).toLocaleString(undefined, {
+    month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'short'
+  });
+  const bar = document.getElementById('forecast-feed');
+  const state = bar.querySelector('.feed-state');
+  const checked = document.getElementById('feed-checked');
+  const note = document.getElementById('feed-note');
+  const built = document.getElementById('feed-built');
+  if (built) built.textContent = shortTime(built.dateTime);
+  const liveLabel = g => {
+    const p = g.espn_home_prob;
+    return typeof p === 'number' ? 'ESPN: ' + g.home_team + ' ' + (100*p).toFixed(1) + '% to win' : '';
+  };
+  function paint(s) {
+    const busy = s.pending || s.phase === 'checking' || s.phase === 'updating';
+    const failed = s.stale || s.phase === 'delayed';
+    const games = !s.stale && !(s.failed || []).includes('scoreboard') ? (s.live || []) : [];
+    state.dataset.tone = failed ? 'warning' : (busy ? 'working' : 'ok');
+    state.textContent = failed ? 'Updates delayed' : s.phase === 'updating' ? 'Recalculating forecast…' :
+      busy ? 'Checking for updates…' : games.length ? 'Live · 60s checks' : 'Monitoring · no live games';
+    checked.textContent = s.last_success_at ? 'Last successful check ' + shortTime(s.last_success_at) : 'Waiting for a successful check';
+    note.textContent = failed ? 'Showing the last available forecast. Retrying automatically.' :
+      games.length ? 'ESPN live scores and in-game chances are separate from the pregame picks. The bracket updates at final.' : '';
+    const board = bar.querySelector('.feed-board');
+    board.replaceChildren();
+    document.querySelectorAll('[data-score-for]').forEach(cell => {
+      const game = games.find(g => g.game_id === cell.dataset.scoreFor);
+      cell.textContent = game ? game.away_score + '–' + game.home_score + ' · ' + game.detail : 'Upcoming';
+      cell.classList.toggle('win', Boolean(game));
+    });
+    games.forEach(g => {
+      const card = document.createElement('div');
+      card.className = 'feed-game';
+      const score = document.createElement('b');
+      score.textContent = g.away_team + ' ' + g.away_score + ' · ' + g.home_team + ' ' + g.home_score;
+      card.append(score, document.createTextNode([g.detail, liveLabel(g)].filter(Boolean).join(' · ')));
+      board.append(card);
+    });
+    return busy && !s.stale ? 2000 : games.length ? 10000 : 15000;
+  }
+  let timer, running = false;
+  async function poll() {
+    if (running || document.hidden) return;
+    clearTimeout(timer);
+    running = true;
+    let delay = 15000;
+    try {
+      const res = await fetch('/api/prediction-status', {cache:'no-store', signal:AbortSignal.timeout(8000)});
+      if (!res.ok) throw new Error('status unavailable');
+      const s = await res.json();
+      // A successful poll, a new clock or a server check must not reload the page.
+      // Only a new atomic publication can do so. Keep the current URL and filters.
+      if ((s.revision && s.revision !== bar.dataset.revision) ||
+          (bar.hasAttribute('data-dashboard') && s.dashboard_revision && s.dashboard_revision !== bar.dataset.dashboard)) {
+        location.reload();
+        return;
+      }
+      delay = paint(s);
+    } catch (_) {
+      state.dataset.tone = 'warning';
+      state.textContent = 'Connection interrupted';
+      note.textContent = 'Showing the last forecast. Reconnecting automatically.';
+      bar.querySelector('.feed-board').replaceChildren();
+    } finally {
+      running = false;
+      if (!document.hidden) timer = setTimeout(poll, delay);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  window.addEventListener('pageshow', poll);
+})();
+</script>

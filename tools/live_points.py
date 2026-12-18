@@ -45,7 +45,11 @@ for entry in (str(ROOT), str(ROOT / "tools")):
         sys.path.insert(0, entry)
 
 from src.live_scoring import (  # noqa: E402
-    SCORING_PATH, compute_game, def_key_for, load_scoring, norm_name,
+    SCORING_PATH,
+    compute_game,
+    def_key_for,
+    load_scoring,
+    norm_name,
     parse_game,
 )
 
@@ -76,6 +80,8 @@ def scoreboard(week: int | None = None) -> dict:
 def event_meta(event: dict) -> dict:
     comp = event.get("competitions", [{}])[0]
     status = comp.get("status", {})
+    kind = status.get("type") or {}
+    season = event.get("season") or {}
     teams = {}
     for side in comp.get("competitors", []):
         t = side.get("team", {})
@@ -87,8 +93,13 @@ def event_meta(event: dict) -> dict:
     last_play = (comp.get("situation") or {}).get("lastPlay") or {}
     return {"id": event.get("id"), "name": event.get("name"),
             "date": event.get("date"),
-            "state": status.get("type", {}).get("state", "pre"),
-            "detail": status.get("type", {}).get("shortDetail", ""),
+            "season": season.get("year"), "season_type": season.get("type"),
+            "state": kind.get("state", "pre"), "detail": kind.get("shortDetail", ""),
+            # 'post' alone is not proof that a game finished (e.g. canceled).
+            "confirmed_final": (kind.get("state") == "post" and kind.get("completed") is True
+                                and kind.get("name") == "STATUS_FINAL"
+                                and len(teams) == 2
+                                and all(str(s.get("score")).isdigit() for s in comp["competitors"])),
             "period": status.get("period", 0),
             "clock": status.get("displayClock", ""),
             "clock_seconds": status.get("clock"),
@@ -104,8 +115,17 @@ def game_signature(meta: dict) -> tuple:
     boxscore (modulo rare corrections, covered by the periodic sweep).
     """
     scores = tuple(sorted((a, t.get("score")) for a, t in meta["teams"].items()))
-    return (meta.get("period"), meta.get("clock_seconds"), scores,
+    return (meta.get("state"), meta.get("period"), meta.get("clock_seconds"), scores,
             meta.get("last_play_id"))
+
+
+def home_probability(summary: dict) -> float | None:
+    """Latest ESPN play estimate. Never substitute a pregame model probability."""
+    plays = summary.get("winprobability") or []
+    if not isinstance(plays, list) or not plays or not isinstance(plays[-1], dict):
+        return None
+    p = plays[-1].get("homeWinPercentage")
+    return float(p) if type(p) in (int, float) and 0 <= p <= 1 else None
 
 
 def load_rosters() -> tuple[dict, str | None]:
@@ -221,7 +241,7 @@ def compute_week(week: int | None = None, cache: dict | None = None,
         if meta["state"] not in ("in", "post"):
             continue  # scheduled: no stats yet
         sig = game_signature(meta)
-        entry = gdata.get(eid)
+        entry: dict | None = gdata.get(eid)
         if not force and entry is not None and sigs.get(eid) == sig:
             cached += 1
             meta["fetch"] = "cached"
@@ -230,6 +250,7 @@ def compute_week(week: int | None = None, cache: dict | None = None,
                 summary = fetch_json(f"{ESPN}/summary?event={eid}")
                 parsed = parse_game(summary)
                 entry = {"points": compute_game(summary, scoring),
+                         "espn_home_prob": home_probability(summary),
                          "players": parsed["players"], "teams": parsed["teams"]}
                 gdata[eid] = entry
                 sigs[eid] = sig
@@ -243,6 +264,8 @@ def compute_week(week: int | None = None, cache: dict | None = None,
                     continue
                 cached += 1
                 meta["fetch"] = "stale"  # serve the last good data
+        if meta["state"] == "in" and meta["fetch"] != "stale":
+            meta["espn_home_prob"] = entry.get("espn_home_prob")
         game_teams[eid] = entry["teams"]
         for key, pts in entry["points"].items():
             if key.startswith("DEF:"):

@@ -318,7 +318,7 @@ def predict_2026(week: int | None = None, auto_train: bool = True) -> pd.DataFra
     The historical lines are nflverse's latest records, not archived quotes
     from the date the dashboard was generated. Unlined games use no_spread.
     """
-    sched = ingest.load_schedule(season=SCHEDULE_SEASON)
+    sched = ingest.forecast_games(season=SCHEDULE_SEASON)
     if "game_type" in sched:
         sched = sched[sched.game_type.isin(strength.GAME_TYPES)]
     if week is not None:
@@ -369,6 +369,7 @@ def predict_2026(week: int | None = None, auto_train: bool = True) -> pd.DataFra
             decided = played and hs != aws
             gd = g.get("gameday")
             rows.append({
+                "game_id": g.get("game_id"), "provisional": bool(g.get("provisional", False)),
                 "week": wk, "game_type": g.get("game_type", "REG"), "neutral": neutral,
                 "gameday": str(gd) if pd.notna(gd) else None,
                 "home_team": ht, "away_team": at, "home_qb": h.get("qb_name"), "away_qb": a.get("qb_name"),

@@ -58,7 +58,7 @@ per-team history, analytics pages (filters + missing-artifact notices).
 
 ## launchd agents (tools/launchd/)
 
-Four agents, all rendered by `tools/install_launchd.py` (`@REPO_ROOT@`
+Agents are rendered by `tools/install_launchd.py` (`@REPO_ROOT@`
 substitution; **reinstall after any repo move** — plists embed absolute
 paths):
 
@@ -67,6 +67,8 @@ paths):
 | `com.fdnation.browser` | keeps the logged-in Chrome alive | at load + KeepAlive |
 | `com.fdnation.web` | nfl-webd, ALL pages | KeepAlive, logs/web.log |
 | `com.fdnation.livepoints` | ESPN poller `--loop` | KeepAlive |
+| `com.fdnation.league-roster` | game-window roster refresh | every 30 minutes, time-gated |
+| `com.fdnation.predlive` | visit- and event-driven forecast checks | KeepAlive, 60s during games |
 | `com.fdnation.predreport` | offline analytics producer | daily 06:12 JST + Wed 21:05 |
 
 The retired `com.fdnation.backend` (Flask :5001) was removed with the
@@ -80,7 +82,7 @@ flowchart TD
     TPL["🔵 *.plist.template<br/>@REPO_ROOT@"] --> RENDER["🟢 install_launchd.py render"]
     RENDER --> PLIST["🟡 ~/Library/LaunchAgents/*.plist"]
     PLIST --> LOAD["🟢 launchctl load"]
-    LOAD --> AGENTS["🟢 browser · web ·<br/>livepoints · predreport"]
+    LOAD --> AGENTS["🟢 browser · web · league-roster<br/>livepoints · predreport · predlive"]
     AGENTS --> ART["🟡 artifacts + pages"]
     TUNNEL["🟣 Tailscale Funnel → :5000"] --> AXUM["🩵 nfl-webd"]
     classDef in fill:#1e3a5f,stroke:#4a90d9,color:#fff

@@ -44,6 +44,7 @@ def fake_engine(monkeypatch):
         "folds": [{"test_season": 2024, "accuracy": 0.695}],
     })
     monkeypatch.setattr(pr.model, "train_and_persist", lambda: {"n_train": 1000})
+    monkeypatch.setattr(pr, "forecast_keys", lambda: {"base": "fixture", "finals": "missing"})
     monkeypatch.setattr(pr, "forecast_coverage", lambda: {"finals": 1, "complete": True})
     monkeypatch.setattr(pr.ingest, "load_schedule", lambda season: pd.DataFrame({
         "week": [1], "home_team": ["BUF"], "away_team": ["KC"], "home_score": [27], "away_score": [20],
@@ -103,6 +104,48 @@ def test_build_all_writes_every_artifact(tmp_path, fake_engine):
                  "ratings.json", "strategy.json", "sos.json", "modelcard.json"):
         payload = json.loads((tmp_path / name).read_text())  # valid JSON, no NaN
         assert payload["generated_at"]
+
+
+def test_unchanged_refresh_skips_model_and_preserves_publication(tmp_path, fake_engine, monkeypatch):
+    assert pr.publish_forecast(tmp_path)
+    path = tmp_path / "predictions.json"
+    old = path.stat().st_mtime_ns
+    monkeypatch.setattr(pr.model, "train_and_persist", lambda: pytest.fail("refit"))
+    monkeypatch.setattr(pr.playoffs, "predict_big_game", lambda **kw: pytest.fail("simulated"))
+    assert pr.publish_forecast(tmp_path) is False
+    assert path.stat().st_mtime_ns == old
+
+
+def test_score_only_update_reuses_prior_weeks_and_refit_is_not_needed(tmp_path, fake_engine, monkeypatch):
+    pr.publish_forecast(tmp_path)
+    old = json.loads((tmp_path / "predictions.json").read_text())
+    monkeypatch.setattr(pr, "forecast_keys", lambda: {"base": "fixture", "finals": "changed"})
+    monkeypatch.setattr(pr.model, "train_and_persist", lambda: pytest.fail("refit"))
+    monkeypatch.setattr(pr.model, "forecast_bundle", lambda: {})
+    calls = []
+    simulate = pr.playoffs.predict_big_game
+
+    def track(**kw):
+        calls.append(kw["as_of_week"])
+        return simulate(**kw)
+
+    monkeypatch.setattr(pr.playoffs, "predict_big_game", track)
+    assert pr.publish_forecast(tmp_path)
+    current = json.loads((tmp_path / "predictions.json").read_text())
+    assert calls == [None]
+    assert current["big_game_by_week"]["12"] == old["big_game_by_week"]["12"]
+    assert current["big_game"] == current["big_game_by_week"]["13"]
+
+
+def test_refresh_error_does_not_replace_last_good_snapshot(tmp_path, fake_engine, monkeypatch):
+    pr.publish_forecast(tmp_path)
+    path = tmp_path / "predictions.json"
+    prior = path.read_bytes()
+    monkeypatch.setattr(pr, "forecast_keys", lambda: {"base": "updated"})
+    monkeypatch.setattr(pr.model, "predict_2026", lambda week: pd.DataFrame())
+    with pytest.raises(RuntimeError, match="keeping last forecast"):
+        pr.publish_forecast(tmp_path)
+    assert path.read_bytes() == prior
 
 
 def test_dashboard_and_modelcard_shapes(tmp_path, fake_engine):

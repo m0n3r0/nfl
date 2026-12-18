@@ -12,13 +12,13 @@ Seasons (see src/config.py):
 
 from __future__ import annotations
 
-import time
+import json
 from pathlib import Path
 
 import pandas as pd
 import requests
 
-from .config import SCHEDULE_SEASON, STATS_SEASON, HISTORY_SEASONS, SKILL_POSITIONS
+from .config import HISTORY_SEASONS, SCHEDULE_SEASON, STATS_SEASON
 
 # Base URL for nflverse-data release assets.
 _RELEASE_BASE = "https://github.com/nflverse/nflverse-data/releases/download"
@@ -208,6 +208,41 @@ def load_schedule(season: int = SCHEDULE_SEASON, refresh: bool = False) -> pd.Da
     """Return the game schedule filtered to ``season`` (default 2026)."""
     games = load("games", refresh=refresh)
     games = games[games["season"] == season].reset_index(drop=True)
+    return games
+
+
+def finals_path() -> Path:
+    return RAW_DIR.parent / "processed" / f"forecast_finals_{SCHEDULE_SEASON}.json"
+
+
+def pending_finals() -> dict:
+    """Only verified ESPN finals not yet present in the nflverse schedule."""
+    try:
+        return json.loads(finals_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def forecast_games(season: int | None = None) -> pd.DataFrame:
+    """Forecast-only schedule. Never write ESPN scores to the shared raw CSV.
+
+    All readers, including the scheduled report and score filter, see the same
+    pending results. A published nflverse score always wins on reconciliation.
+    """
+    games = load("games") if season is None else load_schedule(season=season)
+    if season not in (None, SCHEDULE_SEASON) or "game_id" not in games:
+        return games
+    finals = pending_finals()
+    if not finals:
+        return games
+    games = games.copy()
+    games["provisional"] = False
+    for game_id, final in finals.items():
+        mask = ((games.season == SCHEDULE_SEASON) & (games.game_id == game_id)
+                & (games.home_team == final["home_team"]) & (games.away_team == final["away_team"])
+                & games.home_score.isna() & games.away_score.isna())
+        games.loc[mask, ["home_score", "away_score"]] = [final["home_score"], final["away_score"]]
+        games.loc[mask, "provisional"] = True
     return games
 
 

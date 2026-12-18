@@ -18,6 +18,8 @@ Agents:
   predreport   prediction-engine artifact producer (tools/predictions_report.py):
                daily 06:12 JST + Wed 21:05, writes data/web/*.json that the
                analytics pages read. Replaces the old Flask web backend.
+  predlive     hybrid forecast updates on visits, kickoffs, finals and a
+               60-second live clock (tools/prediction_live.py --loop)
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENTS = ("browser", "web", "livepoints", "league-roster", "predreport")
+AGENTS = ("browser", "web", "livepoints", "league-roster", "predreport", "predlive")
 
 
 def template_path(agent: str, repo_root: Path = ROOT) -> Path:

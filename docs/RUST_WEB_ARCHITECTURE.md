@@ -221,8 +221,11 @@ flowchart TD
 
 ## 5. Analytics pages — the FD nation method
 
-Each analytics handler is the same three lines of thought: read the
-artifact, filter in Rust, render. Missing artifact → honest notice.
+Analytics handlers read the artifact, filter in Rust and render. The latest
+forecast and dashboard handlers also request a check via one local marker,
+without blocking on upstream data. `/api/prediction-status` returns a small
+read-only update for open tabs. [Hybrid refresh](NFL_FORECAST.md#hybrid-refresh)
+describes the live agent. Missing artifact → honest notice.
 `side_sum`-style helpers keep the filtering obvious; no ORM, no query
 builder, no request-time computation.
 

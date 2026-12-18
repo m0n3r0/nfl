@@ -66,10 +66,48 @@ The spread-assisted pick agreed with every 2026 favorite in this sample. Indepen
 
 Three Super Bowls are too few to infer a dependable hit rate. One of the three pre-playoff favorites won, versus two correct picks after both finalists were known. That is why the engine does not fit a separate Super Bowl classifier or report its matchup probability as the probability of a championship.
 
+## Hybrid refresh
+
+`/predictions` and `/dashboard` use the same change-gated forecast. The Rust
+server immediately returns the last good publication and creates a single
+empty `data/web/.forecast-request` marker. No URL parameter is ever a command,
+file path or upstream address. Multiple visits share a 30-second cooldown.
+`/api/prediction-status` is read-only. A visible tab checks that small response
+and updates live scores in place. A new publication reloads the same URL,
+including conference/week filters. Earlier `as_of` snapshots do not subscribe.
+
+`com.fdnation.predlive` runs `tools/prediction_live.py --loop` via launchd,
+not crontab. It checks once per minute during games and while confirming
+provisional finals, otherwise at the next kickoff or within 15 minutes. The
+existing ESPN agent can wake it sooner on kickoff, final, or a corrected final.
+The worker reuses recent scoreboard metadata, falling back to ESPN's public
+scoreboard if the local feed is old. Live win probabilities come from ESPN's
+per-play summary, when present. They are **not** the model's pregame picks
+and never enter the bracket. An in-progress score is never graded as final.
+
+Only explicitly completed finals matching the schedule's ESPN event ID,
+season, stage and home/away teams are accepted. The worker stores unresolved
+scores in `data/processed/forecast_finals_2026.json`; it does not rewrite the
+raw schedule with provisional results. A final immediately updates team
+strength, records, pick grades and championship paths. The published nflverse
+scores take precedence as they arrive. Play-by-play and player coverage can
+lag and are shown separately. Outside of these live forecast panels, backtests
+and fantasy projections remain dated batch analytics.
+
+Conditional requests use release validators and content digests. A byte-identical
+release, a clock tick or another visitor does not rerun the model. Workers and
+the daily report serialize via `.forecast.lock` and publish by atomic rename.
+If a feed fails, the status shows a delay, retains the previous success time
+and schedules a retry. The last valid forecast remains readable. Inspect
+`logs/prediction-live.log` and `/api/prediction-status` for health; `--once`
+performs an immediate shared check. The full scheduled job still runs at
+06:12 JST daily and 21:05 JST Wednesday.
+
 ## Reproduce
 
 ```sh
 .venv/bin/python tools/predictions_report.py --refresh
+.venv/bin/python tools/prediction_live.py --once
 .venv/bin/python cli.py predict 15
 .venv/bin/python cli.py big-game --sims 5000 --seed 42
 .venv/bin/python -c 'from src import model; print(model.train_and_evaluate((2022,2023,2024,2025), (2026,)))'

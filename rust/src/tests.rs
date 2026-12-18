@@ -1176,6 +1176,51 @@ async fn analytics_pages_render_from_artifacts() {
 }
 
 #[tokio::test]
+async fn visits_queue_one_check_but_status_polling_is_read_only() {
+    let root = fixture_root(&tempfile_dir());
+    web_fixtures(&root);
+    let app = router(cfg(&root));
+    let web = root.join("data/web");
+    let marker = web.join(".forecast-request");
+    let (_, body) = get_body(app.clone(), "/api/prediction-status").await;
+    let initially = serde_json::from_str::<Value>(&body).unwrap();
+    assert_eq!(initially["phase"], "offline");
+    assert_eq!(initially["stale"], true);
+    assert!(!marker.exists());
+
+    for uri in ["/predictions", "/dashboard", "/api/predictions?week=1"] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(marker.exists());
+        // Subsequent visitors must not rewrite an already queued request.
+        if uri == "/predictions" {
+            std::fs::write(&marker, "queued").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "queued");
+    }
+    std::fs::remove_file(&marker).unwrap();
+    let status = json!({"phase": "ready", "live": [], "next_check_at": "2099-01-01T00:00:00Z"});
+    std::fs::write(web.join("prediction-status.json"), status.to_string()).unwrap();
+    let (_, body) = get_body(app.clone(), "/api/prediction-status").await;
+    let info = serde_json::from_str::<Value>(&body).unwrap();
+    assert!(!marker.exists());
+    assert_eq!(info["pending"], false);
+    assert_eq!(info["stale"], false);
+    assert_eq!(info["revision"], initially["revision"]);
+    assert_ne!(info["revision"], "");
+    for path in ["/predictions", "/dashboard"] {
+        let (_, html) = get_body(app.clone(), path).await;
+        assert!(html.contains("id=\"forecast-feed\""));
+        assert!(html.contains("/api/prediction-status"));
+    }
+}
+
+#[tokio::test]
 async fn analytics_apis_and_missing_artifacts() {
     let tmp = tempfile_dir();
     let root = fixture_root(&tmp);
@@ -1327,6 +1372,7 @@ async fn prediction_snapshots_scope_games_lines_and_api_together() {
     assert!(html.contains("nfl_BUF.png") && html.contains("DET") && html.contains("CHI"));
     let (_, html) = get_body(app.clone(), "/predictions?as_of=1&conf=NFC").await;
     assert!(html.contains("Historical replay") && html.contains("nfl_BUF.png"));
+    assert!(!html.contains("id=\"forecast-feed\""));
     assert!(!html.contains("Upset watch") && !html.contains("CHI") && !html.contains("DET"));
     assert!(html.contains("name=\"as_of\" value=\"1\""));
     let (_, html) = get_body(app.clone(), "/predictions?as_of=0").await;
@@ -1336,7 +1382,10 @@ async fn prediction_snapshots_scope_games_lines_and_api_together() {
         let uri = format!("/api/big-game?as_of={w}");
         let (status, body) = get_body(app.clone(), &uri).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["as_of_week"], w);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["as_of_week"],
+            w
+        );
     }
     let (status, _) = get_body(app, "/api/big-game?as_of=18").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

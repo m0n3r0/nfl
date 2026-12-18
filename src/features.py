@@ -30,16 +30,19 @@ PROCESSED.mkdir(parents=True, exist_ok=True)
 
 
 # ---------- raw play filtering ----------
+OFFENSE_COLS = ("game_id", "season", "week", "posteam", "defteam", "epa",
+                "success", "down", "ydstogo", "yardline_100", "rush", "pass",
+                "touchdown", "interception", "fumble", "sack", "qb_scramble",
+                "shotgun", "no_huddle")
+
+
 def _offense_plays(pbp: pd.DataFrame) -> pd.DataFrame:
     """Keep real offensive plays (pass/rush) with valid EPA, tagged by team."""
     p = pbp.copy()
     p = p[p["play_type"].isin(["pass", "run"])]
     p = p[p["epa"].notna()]
     # posteam = team with possession (offense); defteam = opponent
-    return p[["game_id", "season", "week", "posteam", "defteam", "epa",
-              "success", "down", "ydstogo", "yardline_100", "rush", "pass",
-              "touchdown", "interception", "fumble", "sack", "qb_scramble",
-              "shotgun", "no_huddle"]]
+    return p[list(OFFENSE_COLS)]
 
 
 def _team_efficiency_from_plays(plays: pd.DataFrame) -> pd.DataFrame:
@@ -278,7 +281,7 @@ def build_model_frame(seasons, refresh: bool = False) -> pd.DataFrame:
     Each row uses only earlier weeks, including for the NFL's WC/DIV/CON/SB
     game codes. The signed margin is the regression target; home_win grades it.
     """
-    games = ingest.load("games")
+    games = ingest.forecast_games()
     games = games[games["game_type"].isin(strength.GAME_TYPES)]
     games = games[games["season"].isin(seasons)]
     # Unplayed games (scores not published yet) carry NaN scores, and NaN > NaN

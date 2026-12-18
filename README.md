@@ -181,19 +181,23 @@ independent model drives the bracket on `/predictions`: 5,000 draws of remaining
 results, then all reseeded playoff paths and a neutral Super Bowl. The weekly
 table shows both variants. `/dashboard#postseason` compares known playoff
 pairings with title forecasts made *before* the playoffs. Just three Super
-Bowls were available for that seasonal replay. `com.fdnation.predreport` runs
-`tools/predictions_report.py --refresh` to update schedules, play-by-play and
-weekly player stats and regenerate the served artifacts. Fantasy projection
+Bowls were available for that seasonal replay. Forecasts update on visits and
+game events via `com.fdnation.predlive` (details below). Fantasy projection
 results are separate: [PROJECTION_BACKTEST.md](docs/PROJECTION_BACKTEST.md).
 
 ## Web UI
 
 One loopback process, **nfl-webd** (Rust/axum, `rust/`) on 127.0.0.1:5000,
 serves every page natively with minijinja over `web/templates/`. Flask and the
-reverse proxy are gone: Python computes offline via `tools/predictions_report.py`
-into `data/web/*.json` (launchd `com.fdnation.predreport`, daily 06:12 JST and
-Wed 21:05), and the handlers are pure artifact reads. Missing artifacts show
-an honest notice.
+reverse proxy are gone. `/predictions` and `/dashboard` serve the last valid
+forecast immediately, then request a shared background check. Checks within
+30 seconds coalesce. During games `com.fdnation.predlive` checks every minute
+even without visitors. A kickoff or final from the ESPN poller wakes it early.
+Only changed model inputs cause a rebuild. Open pages refresh automatically;
+historical replays stay pinned. See `/api/prediction-status` for successful
+check, forecast and scoreboard timestamps and any delays. The scheduled
+`com.fdnation.predreport` job still updates backtests and fantasy projections
+daily at 06:12 JST and Wednesday at 21:05.
 
 Pages: `/league` (home — standings, hover-to-select matchup cards, live scores),
 `/team` (operator view + pins), `/league/team/<name>`, `/league/matchup/<team>`
@@ -210,11 +214,19 @@ a player's current slot against the operator's `--apply` runs; a corrupt
 `data/pins.json` fails the operator closed.
 
 ```bash
-cd rust && cargo build --release
-python tools/install_launchd.py --agent web         # nfl-webd on :5000
-python tools/install_launchd.py --agent predreport  # offline analytics producer
-python tools/predictions_report.py                  # manual artifact refresh
+cargo build --release --manifest-path rust/Cargo.toml
+.venv/bin/python tools/install_launchd.py --agent web         # nfl-webd on :5000
+.venv/bin/python tools/install_launchd.py --agent livepoints  # ESPN scores + play probabilities
+.venv/bin/python tools/install_launchd.py --agent predreport  # daily analytics + fallback
+.venv/bin/python tools/install_launchd.py --agent predlive    # hybrid forecast worker
+.venv/bin/python tools/prediction_live.py --once              # optional manual check
 ```
+
+After replacing the release binary, reload `--agent web` as above rather than
+just using `launchctl kickstart`. If launchd reports `EX_CONFIG` / `Unable to
+get updated LWCR`, the installer's bootout/bootstrap pair reloads the service
+definition. Verify the listener and the worker with
+`curl -fsS http://127.0.0.1:5000/api/prediction-status`.
 
 Public HTTPS comes from **Tailscale Funnel**: tailscaled terminates TLS at the
 edge and proxies to the plain-HTTP axum on :5000. There is no tunnel agent or

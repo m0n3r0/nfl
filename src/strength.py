@@ -111,7 +111,7 @@ def snapshots(games: pd.DataFrame, passers: pd.DataFrame) -> dict[tuple[int, int
 
 @lru_cache(maxsize=len(PBP_SEASONS))
 def _history(seasons, source_versions):
-    games = ingest.load("games")
+    games = ingest.forecast_games()
     games = games[games.season.isin(seasons) & games.game_type.isin(GAME_TYPES)]
     frames = []
     for season in games.dropna(subset=["home_score", "away_score"]).season.unique():
@@ -124,7 +124,7 @@ def _history(seasons, source_versions):
 def asof(season: int, week: int) -> pd.DataFrame:
     """Reuse a forward pass until a schedule or player feed is replaced."""
     seasons = tuple(s for s in PBP_SEASONS if s <= season)
-    paths = [ingest.RAW_DIR / "games.csv",
+    paths = [ingest.RAW_DIR / "games.csv", ingest.finals_path(),
              *(ingest.RAW_DIR / f"player_week_stats_{s}.csv" for s in seasons)]
     versions = tuple(p.stat().st_mtime_ns if p.exists() else None for p in paths)
     states = _history(seasons, versions)

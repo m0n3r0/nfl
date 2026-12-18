@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- One shared process, independent of the number of visitors. -->
+  <key>Label</key><string>com.fdnation.predlive</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@REPO_ROOT@/.venv/bin/python</string>
+    <string>@REPO_ROOT@/tools/prediction_live.py</string>
+    <string>--loop</string>
+  </array>
+  <key>WorkingDirectory</key><string>@REPO_ROOT@</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>15</integer>
+  <key>StandardOutPath</key><string>@REPO_ROOT@/logs/prediction-live.log</string>
+  <key>StandardErrorPath</key><string>@REPO_ROOT@/logs/prediction-live.log</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PYTHONIOENCODING</key><string>utf-8</string></dict>
+</dict>
+</plist>

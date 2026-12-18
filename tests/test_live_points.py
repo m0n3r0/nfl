@@ -168,6 +168,38 @@ def test_signature_gating_skips_unchanged_games(monkeypatch):
     assert a4["fetch_stats"]["fresh"] == 1 and len(calls) == 3
 
 
+def test_espn_last_play_probability_cached_but_not_carried_on_failure(monkeypatch):
+    assert live_points.home_probability({}) is None
+    assert live_points.home_probability({"winprobability": [{"homeWinPercentage": 5}]}) is None
+    summary = {**_MIN_SUMMARY, "winprobability": [{"homeWinPercentage": 0.3}, {"homeWinPercentage": 0.9}]}
+    monkeypatch.setattr(live_points, "fetch_json", lambda url: summary)
+    monkeypatch.setattr(live_points.time, "sleep", lambda s: None)
+    monkeypatch.setattr(live_points, "scoreboard", lambda week=None: _board("play1"))
+    monkeypatch.setattr(live_points, "load_rosters", lambda: ({}, None))
+    monkeypatch.setattr(live_points, "reconcile", lambda totals: {})
+    cache = {}
+    for _ in range(2):
+        sample = live_points.compute_week(cache=cache)
+        assert sample["games"]["g1"]["espn_home_prob"] == 0.9
+
+    def fail(url):
+        raise OSError("missing summary")
+
+    monkeypatch.setattr(live_points, "fetch_json", fail)
+    assert "espn_home_prob" not in live_points.compute_week(cache=cache, force=True)["games"]["g1"]
+
+
+def test_confirmed_final_requires_explicit_final_and_two_scores():
+    e = _board("a")["events"][0]
+    comp = e["competitions"][0]
+    comp["status"]["type"] = {"state": "post", "name": "STATUS_CANCELED", "completed": True}
+    assert not live_points.event_meta(e)["confirmed_final"]
+    comp["status"]["type"]["name"] = "STATUS_FINAL"
+    assert live_points.event_meta(e)["confirmed_final"]
+    comp["competitors"][0].pop("score")
+    assert not live_points.event_meta(e)["confirmed_final"]
+
+
 def test_signature_gating_score_change_triggers_fetch(monkeypatch):
     calls = []
     monkeypatch.setattr(live_points, "fetch_json",

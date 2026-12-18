@@ -19,10 +19,10 @@
 
 ## The one rule everything follows
 
-**Robots compute and write artifacts; the web only reads artifacts.**
+**Workers compute and publish forecasts; the web requests refreshes with one marker.**
 No web request ever touches Yahoo, ESPN, or pandas. Yahoo is read slowly
 by cron jobs through one logged-in Chrome tab; ESPN is polled by the
-live-points agent; the Python engine computes offline into `data/web/`;
+live-points agent; the Python engine produces [hybrid forecasts](NFL_FORECAST.md#hybrid-refresh) in `data/web/`;
 nfl-webd serves all of it as millisecond file reads.
 
 ## Color legend (used in every chart below)
@@ -41,7 +41,7 @@ flowchart LR
     subgraph ENTRY["🩵 Entry points"]
         CLI["cli.py<br/>manual analytics commands"]
         CRON["crontab<br/>8 entries · tools/cron.sh"]
-        LAUNCHD["launchd agents<br/>web · livepoints · predreport<br/>browser"]
+        LAUNCHD["launchd agents<br/>web · livepoints · predreport · predlive<br/>browser · league-roster"]
     end
 
     subgraph TOOLS["🟢 tools/ — the robots"]

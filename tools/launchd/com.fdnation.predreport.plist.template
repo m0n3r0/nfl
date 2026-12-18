@@ -8,8 +8,9 @@
     file directly: tools/install_launchd.py renders @REPO_ROOT@ to the actual
     repo location and installs the result to ~/Library/LaunchAgents.
 
-    The Python engine computes OFFLINE (FD nation method): nfl-webd serves
-    the analytics pages natively from data/web/*.json. Daily 06:12 JST keeps
+    Batch analytics and fallback forecast producer. The separate predlive
+    worker also publishes changed forecasts on visits and game events.
+    nfl-webd serves these from data/web/*.json. Daily 06:12 JST keeps
     projections/ratings current with nflverse publishes; Wed 21:05 follows
     the waiver run's data refresh (20:11). RunAtLoad builds on install.
   -->

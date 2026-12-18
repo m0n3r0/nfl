@@ -182,11 +182,13 @@ flowchart TD
 
 ---
 
-## predictions_report.py — the offline analytics producer ⭐
+## prediction_live.py and predictions_report.py — hybrid analytics
 
-launchd `com.fdnation.predreport` (daily 06:12 JST + Wed 21:05 after the
-waiver/data refresh). The FD nation method for the prediction engine:
-compute once, serve forever.
+`com.fdnation.predlive` watches one coalesced visit marker and the ESPN
+scoreboard. It checks every 60 seconds during games and wakes on finals.
+`publish_forecast()` reuses the model and historical snapshots on score-only
+updates. The scheduled `com.fdnation.predreport` runs daily 06:12 JST and
+Wed 21:05 after the waiver/data refresh. Both use the same publication lock.
 
 - `build_all(out, refresh=True)` refreshes schedules, play-by-play and weekly
   player stats. See [NFL forecast](../NFL_FORECAST.md) for replay cutoffs.
@@ -199,7 +201,8 @@ compute once, serve forever.
   summary lists errors, exit 1 if any.
 - `records(df)` — `df.to_json` round-trip: numpy scalars + NaN → valid
   JSON (null), never `NaN` tokens. `write_json` atomic.
-- Output `data/web/*.json` → the Rust analytics pages are pure reads.
+- Output `data/web/*.json` → the Rust pages read the latest results.
+  `/api/prediction-status` never requests a data pull.
 
 ```mermaid
 flowchart TD
@@ -358,7 +361,7 @@ flowchart LR
 
 Renders `tools/launchd/com.fdnation.<agent>.plist.template` (substitutes
 `@REPO_ROOT@`), writes `~/Library/LaunchAgents/`, loads with launchctl.
-Idempotent. Agents: `browser`, `web`, `livepoints`, `predreport` (the Flask
+Idempotent. Agents: `browser`, `web`, `livepoints`, `league-roster`, `predreport`, `predlive` (the Flask
 `backend` agent is retired; public HTTPS is Tailscale Funnel, not a launchd
 agent). `--no-load` writes
 without loading. **After moving the repo, reinstall ALL agents** —

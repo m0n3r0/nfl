@@ -1,14 +1,13 @@
-//! Native analytics pages — the FD nation method applied to the prediction
-//! engine: Python computes OFFLINE (tools/predictions_report.py writes
-//! data/web/*.json), axum + minijinja serve straight from those artifacts.
-//! No Flask, nothing computed in the request path. Missing artifacts render
-//! an honest notice, never a stale or fabricated number.
+//! Native analytics pages. One bounded signal on a visit asks the shared
+//! worker to revalidate. Clients poll a small status file, never the model.
 
 use std::collections::HashMap;
+use std::fs;
+use std::time::UNIX_EPOCH;
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -16,8 +15,71 @@ use serde_json::{json, Value};
 
 use crate::{artifacts, pages, safe_segment, AppState};
 
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// No untrusted paths, commands or per-client queues. The worker applies a
+/// second, time-based cooldown and also runs without any visitors.
+fn request_refresh(st: &AppState) {
+    let path = st.cfg.root.join("data/web/.forecast-request");
+    if let Err(e) = fs::File::create_new(path) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            tracing::warn!("could not queue forecast check: {e}");
+        }
+    }
+}
+
+fn refresh_info(st: &AppState) -> Value {
+    let root = &st.cfg.root;
+    let web = root.join("data/web");
+    // Atomic renames change this token. No need to parse the whole season
+    // whenever a browser asks whether a new forecast is available.
+    let revision = |file: &str| {
+        fs::metadata(web.join(file))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos().to_string())
+            .unwrap_or_default()
+    };
+    let mut info = artifacts::read_web_artifact(root, "prediction-status.json")
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({"phase":"offline", "live":[]}));
+    let now = chrono::Utc::now();
+    let busy = matches!(info["phase"].as_str(), Some("checking" | "updating"));
+    let deadline = if busy { "started_at" } else { "next_check_at" };
+    let stale = info[deadline]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .is_none_or(|t| now.timestamp() > t.timestamp() + if busy { 120 } else { 75 });
+    let queued = fs::metadata(web.join(".forecast-request")).ok();
+    let stalled = queued
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() > 90);
+    info["stale"] = json!(stale || stalled);
+    info["pending"] = json!(queued.is_some());
+    info["revision"] = json!(revision("predictions.json"));
+    info["dashboard_revision"] = json!(revision("dashboard.json"));
+    info
+}
+
+/// Read only; status polling itself must never wake a data pull.
+pub async fn prediction_status(State(st): State<AppState>) -> Response {
+    no_store(Json(refresh_info(&st)).into_response())
+}
+
 fn missing(st: &AppState, page: &str) -> Response {
-    pages::render(st, "analytics_missing.html", json!({"page": page}))
+    let mut context = json!({"page": page});
+    if matches!(page, "Win Predictions" | "Dashboard") {
+        context["refresh"] = refresh_info(st);
+    }
+    no_store(pages::render(st, "analytics_missing.html", context))
 }
 
 fn arr(v: Option<&Value>) -> Vec<Value> {
@@ -26,19 +88,23 @@ fn arr(v: Option<&Value>) -> Vec<Value> {
 
 /// /dashboard — top projections + the honest model evaluation + Big Game summary.
 pub async fn dashboard(State(st): State<AppState>) -> Response {
+    request_refresh(&st);
+    let refresh = refresh_info(&st);
     match artifacts::read_web_artifact(&st.cfg.root, "dashboard.json") {
         Some(mut a) => {
             if let Some(obj) = a.as_object_mut() {
+                obj.insert("refresh".to_owned(), refresh);
                 if let Some(predictions) =
                     artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
                 {
                     for field in ["big_game", "season_summary"] {
-                        obj.entry(field)
-                            .or_insert_with(|| predictions[field].clone());
+                        if let Some(current) = predictions.get(field) {
+                            obj.insert(field.to_owned(), current.clone());
+                        }
                     }
                 }
             }
-            pages::render(&st, "dashboard.html", a)
+            no_store(pages::render(&st, "dashboard.html", a))
         }
         None => missing(&st, "Dashboard"),
     }
@@ -112,7 +178,9 @@ pub async fn predictions(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
+    let refresh = refresh_info(&st);
     let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "predictions.json") else {
+        request_refresh(&st);
         return missing(&st, "Win Predictions");
     };
     let selected = snapshot(&a, params.get("as_of"));
@@ -120,6 +188,9 @@ pub async fn predictions(
     let latest_as_of = a["big_game"]["as_of_week"].as_i64();
     let as_of = big_game["as_of_week"].as_i64();
     let replay = as_of != latest_as_of;
+    if !replay {
+        request_refresh(&st);
+    }
     let mut weeks = arr(a.get("weeks"));
     let mut rows = arr(a.get("predictions"));
     if replay {
@@ -148,7 +219,7 @@ pub async fn predictions(
     let ctx = json!({
         "predictions": rows, "week": week, "conf": conf,
         "as_of": as_of, "latest_as_of": latest_as_of,
-        "weeks": weeks, "replay": replay,
+        "weeks": weeks, "replay": replay, "refresh": refresh,
         "unknown_snapshot": params.contains_key("as_of") && selected.is_none(),
         "all_weeks": params.get("week").is_some_and(|w| w.is_empty()),
         "season": a.get("season").cloned().unwrap_or(Value::Null),
@@ -158,7 +229,7 @@ pub async fn predictions(
         "big_game_timeline": arr(a.get("big_game_timeline")),
         "upset_watch": if replay { vec![] } else { arr(a.get("upset_watch")) },
     });
-    pages::render(&st, "predictions.html", ctx)
+    no_store(pages::render(&st, "predictions.html", ctx))
 }
 
 /// /ratings?season=&week= — as-of team ratings for the requested combo.
@@ -318,6 +389,7 @@ pub async fn api_predictions(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
+    request_refresh(&st);
     let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "predictions.json") else {
         return (
             StatusCode::NOT_FOUND,
@@ -330,7 +402,7 @@ pub async fn api_predictions(
     if let Some(w) = week {
         rows.retain(|g| g.get("week").and_then(Value::as_i64) == Some(w));
     }
-    Json(Value::Array(rows)).into_response()
+    no_store(Json(Value::Array(rows)).into_response())
 }
 
 /// /api/big-game?as_of=W — selected playoff simulation as JSON.
@@ -338,10 +410,13 @@ pub async fn api_big_game(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
+    if !params.contains_key("as_of") {
+        request_refresh(&st);
+    }
     match artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
         .and_then(|a| snapshot(&a, params.get("as_of")).cloned())
     {
-        Some(bg) => Json(bg).into_response(),
+        Some(bg) => no_store(Json(bg).into_response()),
         None => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "forecast snapshot unavailable"})),

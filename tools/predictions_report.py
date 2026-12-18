@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Precompute the prediction-engine web artifacts — the FD nation method.
+"""Publish prediction and analytics artifacts for nfl-webd.
 
-The Python engine (src/) does the thinking OFFLINE; nfl-webd serves the
-analytics pages natively from these JSON files, exactly like the fantasy
-pages read logs/*.json. Nothing is computed in the request path, and the
-Flask web backend is gone.
+The live worker calls publish_forecast on new data; the calendar job also
+refreshes the expensive fantasy tables and backtests. Both writers share a
+lock, input fingerprints and atomic publication. The web never trains.
 
 Artifacts (data/web/, git-ignored):
   dashboard.json      top projections + honest model evaluation
@@ -28,10 +27,14 @@ summary lists errors and the exit code is 1 when any section failed.
 from __future__ import annotations
 
 import argparse
+import fcntl
+import hashlib
 import json
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +58,7 @@ from src.config import (  # noqa: E402
 EVAL_TEST_SEASONS = tuple(PBP_SEASONS[-2:])
 EVAL_TRAIN_SEASONS = tuple(PBP_SEASONS[:-2])
 SIMULATIONS = 5000
+WEB_DIR = ROOT / "data" / "web"
 
 
 def records(df: pd.DataFrame) -> list:
@@ -76,13 +80,47 @@ def write_json(path: Path, payload: dict) -> None:
     tmp.replace(path)
 
 
+@contextmanager
+def report_lock(out: Path):
+    """Serialize raw-data refresh, scoring and publication across launchd jobs."""
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / ".forecast.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@lru_cache(maxsize=48)
+def _digest(path: Path, mtime_ns: int, inode: int, size: int) -> str:
+    # The live loop stats files, not hundreds of MB of CSV, on a cache hit.
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def digest(path: Path) -> str:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return "missing"
+    return _digest(path, stat.st_mtime_ns, stat.st_ino, stat.st_size)
+
+
+def forecast_keys() -> dict:
+    """Content, never download time, determines whether the model must run."""
+    files = ["games.csv", *(f"{stem}_{year}.csv" for year in PBP_SEASONS
+                            for stem in ("play_by_play", "player_week_stats"))]
+    inputs = [model.MODEL_VERSION, SCHEDULE_SEASON, SIMULATIONS,
+              *(digest(ingest.RAW_DIR / f) for f in files)]
+    return {"base": hashlib.sha256(json.dumps(inputs).encode()).hexdigest(),
+            "finals": digest(ingest.finals_path())}
+
+
 def seasons_all() -> list:
     return sorted(set(list(PBP_SEASONS) + [STATS_SEASON]))
 
 
 def forecast_coverage() -> dict:
     """Count matching final-game IDs, not just the highest week in each feed."""
-    games = ingest.load_schedule(season=SCHEDULE_SEASON)
+    games = ingest.forecast_games(season=SCHEDULE_SEASON)
     ids = set(games.dropna(subset=["home_score", "away_score"]).game_id)
     plays = pd.read_csv(ingest.download_asset("pbp", f"play_by_play_{SCHEDULE_SEASON}.csv"),
                         usecols=["game_id", "play_type", "epa"])
@@ -133,7 +171,94 @@ def add_bracket_replays(cv: dict) -> None:
                                   "winner_pct": winner["win_big_game_pct"]}
 
 
-def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
+def publish_forecast(out: Path, *, refresh_failed: bool = False) -> bool:
+    """Change-gated publication. Call inside report_lock; leave the last good
+    file untouched if scoring fails or a different writer replaces inputs.
+    """
+    path = out / "predictions.json"
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    keys = forecast_keys()
+    if old.get("input_keys") == keys and old.get("big_game") and old.get("predictions"):
+        return False
+    # A new final needs a new score-filter state, not a new prior-season fit.
+    scores_only = old.get("input_keys", {}).get("base") == keys["base"]
+    bundle = model.forecast_bundle() if scores_only else model.train_and_persist()
+    pred_rows = records(model.predict_2026(week=None))
+    if not pred_rows:
+        raise RuntimeError("no predictions; keeping last forecast")
+    decided = [r for r in pred_rows if r.get("correct") is not None]
+    correct_n = sum(1 for r in decided if r["correct"])
+    independent = [r for r in decided if r.get("no_spread_correct") is not None]
+    no_line_hits = sum(r["no_spread_correct"] for r in independent)
+    lined = [r for r in decided if r.get("spread") not in (0, None)]
+    summary = {
+        "games_total": len(pred_rows),
+        "games_played": sum(1 for r in pred_rows if r.get("played")),
+        "games_decided": len(decided),
+        "model_correct": correct_n,
+        "model_accuracy": round(correct_n / len(decided), 4) if decided else None,
+        "independent_correct": no_line_hits,
+        "independent_accuracy": round(no_line_hits / len(independent), 4) if independent else None,
+        "favorite_games": len(lined),
+        "favorite_agreement": sum((g["pick"] == g["home_team"]) == (g["spread"] > 0) for g in lined),
+        "next_week": min((r["week"] for r in pred_rows if not r.get("played")), default=None),
+        "coverage": forecast_coverage(),
+        "provisional_finals": sum(bool(g.get("provisional")) for g in pred_rows),
+        "refresh_failed": refresh_failed,
+    }
+
+    def simulate(cutoff=None):
+        return playoffs.predict_big_game(season=SCHEDULE_SEASON, n_sims=SIMULATIONS,
+                                         seed=42, bundle=bundle, as_of_week=cutoff)
+
+    big_game = simulate()
+    latest = int(big_game.get("as_of_week", 0))
+    # Score corrections can invalidate more than just the current week.
+    first_changed = min((r["week"] for r in pred_rows + old.get("predictions", [])
+                         if r.get("provisional")), default=latest) if scores_only else 0
+    snapshots, timeline = {}, []
+    for wk in range(latest + 1):
+        cached = old.get("big_game_by_week", {}).get(str(wk)) if wk < first_changed else None
+        if wk == latest:
+            snap = big_game
+        else:
+            snap = cached or simulate(wk)
+        if wk and not cached:
+            playoffs.attach_preseason_comparison(snap, snapshots["0"])
+        snapshots[str(wk)] = snap
+        pw = snap["predicted_winner"]
+        pm = snap.get("projected_matchup") or {}
+        timeline.append({
+            "as_of_week": wk, "label": "Pre" if wk == 0 else f"W{wk}",
+            "favorite": pw["team"], "favorite_name": pw["name"], "win_pct": pw["win_big_game_pct"],
+            "afc_team": pm.get("afc_team"), "nfc_team": pm.get("nfc_team"),
+            "matchup_pct": pm.get("matchup_pct"),
+        })
+    if forecast_keys() != keys:
+        raise RuntimeError("forecast inputs changed during scoring; retry required")
+    now = datetime.now(timezone.utc).isoformat()
+    for snap in snapshots.values():
+        snap.setdefault("generated_at", now)
+    big_game["provisional_finals"] = summary["provisional_finals"]
+    write_json(path, {
+        "generated_at": now, "input_keys": keys, "season": SCHEDULE_SEASON,
+        "weeks": sorted(set(range(1, 19)) | {r["week"] for r in pred_rows}),
+        "season_summary": summary, "big_game": _jsonable(big_game),
+        "big_game_by_week": _jsonable(snapshots), "big_game_timeline": _jsonable(timeline),
+        "upset_watch": upset_candidates(pred_rows), "predictions": pred_rows,
+    })
+    return True
+
+
+def build_all(out: Path = WEB_DIR, refresh: bool = False) -> dict:
+    with report_lock(Path(out)):
+        return _build_all(Path(out), refresh)
+
+
+def _build_all(out: Path, refresh: bool) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat()
@@ -228,69 +353,7 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
             })
 
     def _predictions():
-        # Rebuild with corrected prior seasons, never with 2026 outcomes.
-        bundle = model.train_and_persist()
-        preds = model.predict_2026(week=None)
-        pred_rows = records(preds)
-
-        # In-season accuracy summary on completed non-tie games so far.
-        decided = [r for r in pred_rows if r.get("correct") is not None]
-        correct_n = sum(1 for r in decided if r["correct"])
-        independent = [r for r in decided if r.get("no_spread_correct") is not None]
-        no_line_hits = sum(r["no_spread_correct"] for r in independent)
-        lined = [r for r in decided if r.get("spread") not in (0, None)]
-        season_summary = {
-            "games_total": len(pred_rows),
-            "games_played": sum(1 for r in pred_rows if r.get("played")),
-            "games_decided": len(decided),
-            "model_correct": correct_n,
-            "model_accuracy": round(correct_n / len(decided), 4) if decided else None,
-            "independent_correct": no_line_hits,
-            "independent_accuracy": round(no_line_hits / len(independent), 4) if independent else None,
-            "favorite_games": len(lined),
-            "favorite_agreement": sum((g["pick"] == g["home_team"]) == (g["spread"] > 0) for g in lined),
-            "next_week": min((r["week"] for r in pred_rows if not r.get("played")), default=None),
-            "coverage": forecast_coverage(),
-            "refresh_failed": "refresh" in summary["errors"],
-        }
-
-        bundle_ok = bundle if isinstance(bundle, dict) and "no_spread" in bundle else None
-        big_game = playoffs.predict_big_game(
-            season=SCHEDULE_SEASON,
-            n_sims=SIMULATIONS,
-            seed=42,
-            bundle=bundle_ok,
-        )
-        latest_as_of = int(big_game.get("as_of_week", 0)) if isinstance(big_game, dict) else 0
-        big_game_by_week: dict[str, dict] = {}
-        big_game_timeline: list[dict] = []
-        for wk in range(latest_as_of + 1):
-            snap = big_game if wk == latest_as_of else playoffs.predict_big_game(
-                season=SCHEDULE_SEASON, n_sims=SIMULATIONS, seed=42, bundle=bundle_ok, as_of_week=wk)
-            snap["generated_at"] = now
-            if wk:
-                playoffs.attach_preseason_comparison(snap, big_game_by_week["0"])
-            big_game_by_week[str(wk)] = snap
-            pw = snap["predicted_winner"]
-            pm = snap.get("projected_matchup") or {}
-            big_game_timeline.append({
-                "as_of_week": wk, "label": "Pre" if wk == 0 else f"W{wk}",
-                "favorite": pw["team"], "favorite_name": pw["name"], "win_pct": pw["win_big_game_pct"],
-                "afc_team": pm.get("afc_team"), "nfc_team": pm.get("nfc_team"),
-                "matchup_pct": pm.get("matchup_pct"),
-            })
-
-        write_json(out / "predictions.json", {
-            "generated_at": now,
-            "season": SCHEDULE_SEASON,
-            "weeks": sorted(set(range(1, 19)) | {r["week"] for r in pred_rows}),
-            "season_summary": season_summary,
-            "big_game": _jsonable(big_game),
-            "big_game_by_week": _jsonable(big_game_by_week),
-            "big_game_timeline": _jsonable(big_game_timeline),
-            "upset_watch": upset_candidates(pred_rows),
-            "predictions": pred_rows,
-        })
+        publish_forecast(out, refresh_failed="refresh" in summary["errors"])
 
     def _ratings():
         table: dict = {}

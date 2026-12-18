@@ -64,9 +64,10 @@
     <a class="btn" href="/dashboard#postseason">Playoff backtest</a>
   </nav>
 </div>
+{% if not replay %}{% include "_forecast_live.html" %}{% endif %}
 {% if unknown_snapshot %}<p class="notice">That snapshot is unavailable. Showing the latest forecast.</p>{% endif %}
 {% if replay %}<p class="notice">Historical replay · {{ cutoff(big_game) }}. Later results and upcoming market lines are hidden. <a href="/predictions{% if conf %}?conf={{ conf }}{% endif %}">Return to latest</a></p>{% endif %}
-{% if season_summary and season_summary.refresh_failed %}
+{% if season_summary and season_summary.refresh_failed and refresh.stale %}
 <p class="notice">The last source refresh failed. Some results or player statistics may be out of date.</p>
 {% elif season_summary and season_summary.coverage and season_summary.coverage.complete is false %}
 <p class="notice">Some finals are still missing play-by-play or quarterback stats. Ratings may lag the standings.</p>
@@ -173,7 +174,7 @@
 </section>
 {% if not replay and season_summary and season_summary.coverage %}
 {% set cov = season_summary.coverage %}
-<p class="forecast-meta">nflverse · Play-by-play {{ cov.pbp_games }}/{{ cov.finals }} finals · Player stats {{ cov.player_games }}/{{ cov.finals }} · {{ cov.players }} players in the feed · {{ cov.qbs }} QBs with dropbacks{% if big_game.generated_at %} · Built {{ big_game.generated_at[:10] }} {{ big_game.generated_at[11:16] }} UTC{% endif %}</p>
+<p class="forecast-meta">nflverse · Play-by-play {{ cov.pbp_games }}/{{ cov.finals }} finals · Player stats {{ cov.player_games }}/{{ cov.finals }} · {{ cov.players }} players in the feed · {{ cov.qbs }} QBs with dropbacks</p>
 {% endif %}
 {% endif %}
 
@@ -199,7 +200,7 @@
   {% if not predictions %}<p class="notice">No games with usable prior ratings for this selection.</p>{% else %}
   <div class="table-wrap">
     <table class="weekly">
-      <tr><th>Week</th><th>Away / Home</th><th>Pick</th><th>Independent</th><th>Home spread*</th><th>Net EPA gap*</th><th>Final</th><th>Result</th></tr>
+      <tr><th>Week</th><th>Away / Home</th><th>Pregame pick</th><th>Independent</th><th>Home spread*</th><th>Net EPA gap*</th><th>Score</th><th>Result</th></tr>
       {% for g in predictions %}
       <tr>
         <td>W{{ g.week }}{% if g.gameday %}<span class="pick-line">{{ g.gameday[5:] }}</span>{% endif %}</td>
@@ -212,7 +213,7 @@
         {% else %}—{% endif %}</td>
         <td data-label="Independent">{% if g.no_spread_prob is defined and g.no_spread_prob is not none %}{{ g.home_team if g.no_spread_prob >= 0.5 else g.away_team }} {{ pct(g.no_spread_prob if g.no_spread_prob >= 0.5 else 1 - g.no_spread_prob) }}{% else %}—{% endif %}</td>
         <td data-label="Home spread*">{{ signed(g.spread) }}</td><td data-label="Net EPA gap*">{{ signed(g.epa_diff) }}</td>
-        <td data-label="Final">{% if g.played %}<b>{{ g.away_score }}–{{ g.home_score }}</b>{% else %}<span class="muted">Upcoming</span>{% endif %}</td>
+        <td data-label="Score">{% if g.played %}<b>{{ g.away_score }}–{{ g.home_score }}</b>{% if g.provisional %}<span class="pick-line">ESPN final</span>{% endif %}{% else %}<span class="muted" data-score-for="{{ g.game_id }}">Upcoming</span>{% endif %}</td>
         <td>{% if g.correct is true %}<span class="result W">Hit</span>{% elif g.correct is false %}<span class="result L">Miss</span>{% elif g.played %}Tie{% else %}—{% endif %}</td>
       </tr>
       {% endfor %}
@@ -243,7 +244,7 @@
   <div class="section-bar">
     <h2>Road to the title</h2>
     <nav class="filter" aria-label="Filter standings">
-      {% for c in ['', 'AFC', 'NFC'] %}<a class="btn" {% if conf == c %}aria-current="true"{% endif %} href="/predictions?as_of={{ as_of }}{% if c %}&amp;conf={{ c }}{% endif %}{% if week %}&amp;week={{ week }}{% elif all_weeks %}&amp;week={% endif %}#standings">{{ c or 'All' }}</a>{% endfor %}
+      {% for c in ['', 'AFC', 'NFC'] %}<a class="btn" {% if conf == c %}aria-current="true"{% endif %} href="/predictions?conf={{ c }}{% if replay %}&amp;as_of={{ as_of }}{% endif %}{% if week %}&amp;week={{ week }}{% elif all_weeks %}&amp;week={% endif %}#standings">{{ c or 'All' }}</a>{% endfor %}
     </nav>
   </div>
   <p class="forecast-meta">Regular-season records · Strength is the opponent-adjusted rating in points. QB EPA per dropback is shrunk toward zero for small samples. Rounded 0% and 100% are not clinching rulings.</p>
@@ -280,6 +281,7 @@
   <div class="section-bar"><h2>How to read these probabilities</h2><a class="forecast-link" href="/dashboard#postseason">Historical performance →</a></div>
   <div class="context-line">
     <p><b>Title chance</b> includes qualifying, seeding and surviving every round. <b>Win if they meet</b> assumes those two teams have already made the Super Bowl. The final has no home-field bonus.</p>
+    <p><b>Live updates:</b> Opening the latest forecast requests a shared data check. During games the feed refreshes every minute. ESPN’s in-game chances, when available, are separate from the pregame model. Confirmed finals update the standings and bracket before nflverse publishes the full stats. <a href="/api/prediction-status">Feed status</a></p>
     <p>{% if big_game.fit_seasons %}The model fit uses {{ big_game.n_train }} decisions from {{ big_game.fit_seasons[0] }}–{{ big_game.fit_seasons[-1] }}. {% endif %}Each week updates opponent-adjusted strength from score margins, offensive and defensive EPA, success rates and previous passers’ stats. Small samples carry less weight. It does not know future injuries or lineup changes.</p>
     <p>Each draw holds ratings fixed and simulates remaining regular-season winners at equal rest. Actual ties count half. <a href="https://www.nfl.com/standings/tie-breaking-procedures">NFL tiebreaks</a> run through strength of schedule, then unresolved ties are drawn at random. Each seeded bracket includes the bye, extra rest, reseeding, and all remaining playoff outcomes.</p>
     <p>The score filter adapts <a href="https://doi.org/10.1080/01621459.1998.10474084">Glickman &amp; Stern (1998)</a>. Player efficiency draws on <a href="https://doi.org/10.1515/jqas-2018-0010">Yurko et al. (2019)</a>, not a full WAR estimate. Moneyline normalization follows <a href="https://doi.org/10.1214/18-AOAS1165">Lopez et al. (2018)</a>. <a href="https://github.com/nflverse/nflverse-data/releases">nflverse data</a> · Analysis only, not a betting system.</p>

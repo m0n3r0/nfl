@@ -10,10 +10,9 @@
 //!   /dashboard, /players, /player/<id>, /predictions, /ratings, /strategy,
 //!   /sos, /api/predictions, /api/modelcard
 //!       -> prediction-engine pages, ALSO native: the Python engine
-//!          (src/) computes OFFLINE via tools/predictions_report.py into
-//!          data/web/*.json (com.fdnation.predreport launchd agent);
-//!          these handlers only read those artifacts. The Flask web
-//!          backend and the reverse proxy are gone.
+//!          (src/) runs in the scheduled report and the predlive worker.
+//!          Visits coalesce into one local refresh marker; the web never
+//!          starts a subprocess or waits for upstream downloads.
 //!   /live-points -> the live points artifact as JSON (poll fallback)
 //!   /ws          -> WebSocket push of logs/live-points.json: a watcher
 //!          task broadcasts every file change; the poller (cron/launchd,
@@ -119,7 +118,7 @@ pub fn router(cfg: Config) -> Router {
         .route("/live-points", get(live_points))
         .route("/ws", get(ws_upgrade))
         .route("/cron", get(pages::cron))
-        // Prediction engine — native reads of data/web/*.json.
+        // Hybrid forecasts — read the last good result and queue revalidation.
         .route("/players", get(analytics::players))
         .route("/player/{pid}", get(analytics::player_detail))
         .route("/predictions", get(analytics::predictions))
@@ -127,6 +126,7 @@ pub fn router(cfg: Config) -> Router {
         .route("/strategy", get(analytics::strategy))
         .route("/sos", get(analytics::sos))
         .route("/api/predictions", get(analytics::api_predictions))
+        .route("/api/prediction-status", get(analytics::prediction_status))
         .route("/api/big-game", get(analytics::api_big_game))
         .route("/api/modelcard", get(analytics::api_modelcard))
         .fallback(not_found)

@@ -2,6 +2,7 @@
 {% block title %}{{ page }} — no artifacts yet{% endblock %}
 {% block body %}
 <h1>{{ page }}</h1>
+{% if refresh %}{% include "_forecast_live.html" %}{% endif %}
 <div class="notice"><b>No data yet:</b> the prediction-engine artifacts have not
 been built. Run <code>python tools/predictions_report.py</code> — the
 <code>com.fdnation.predreport</code> launchd agent also refreshes them daily
