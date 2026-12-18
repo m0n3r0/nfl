@@ -105,7 +105,7 @@ def test_predict_2026_warns_when_every_game_is_unrated(monkeypatch):
     # Ratings exist for the week but cover neither team, so game_feature_row
     # returns None for every game.
     monkeypatch.setattr(
-        model.features, "team_ratings_asof",
+        model.features, "forecast_ratings",
         lambda season, week, refresh=False: _ratings(["XXX", "YYY"]),
     )
     with pytest.warns(UserWarning, match="game.*skipped"):
@@ -183,7 +183,7 @@ def test_train_and_persist_stamps_the_sklearn_version(tmp_path, monkeypatch):
     rows = [
         {"season": 2099, "week": 1 + i % 4,
          **{c: (i % 7) * 0.01 for c in features.FEATURE_COLS},
-         "spread": (i % 5) - 2.0, "home_win": i % 2}
+         "spread": (i % 5) - 2.0, "margin": 7 if i % 2 else -3, "home_win": i % 2}
         for i in range(40)
     ]
     monkeypatch.setattr(model, "build_frame",

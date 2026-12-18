@@ -2,7 +2,7 @@
 
 Pure computation: no browser, no web framework. Everything here is either
 fed by nflverse data (`data/raw/`) or by ESPN boxscores, and everything
-writes results that the robots persist as artifacts. 16 files.
+writes results that the robots persist as artifacts.
 
 Color legend: 🔵 input · 🟢 function · 🟡 output · 🩷 guard · 🟣 external · 🩵 entry.
 
@@ -235,10 +235,12 @@ flowchart TD
     RAW["🟣 nflverse PBP release<br/>play_by_play_2026.csv"] -->|mtime newer| INVALID["🩷 stale-cache guard"]
     INVALID --> BUILD["🟢 team_ratings_asof(season, week)<br/>weeks 1..W−1 only"]
     BUILD --> CACHE["🟡 team_ratings_{s}_w{w}.csv.gz<br/>(32 teams, not a week-1 stub)"]
-    CACHE --> FRAME["🟢 build_model_frame → 14 features"]
-    FRAME --> FIT["🟢 train_and_persist (nightly)<br/>train all but latest 2 seasons"]
+    CACHE --> FRAME["🟢 build_model_frame → game contrasts"]
+    STATE["🟢 strength.asof: scores and prior QB stats"] --> FRAME
+    FRAME --> FIT["🟢 train_and_persist (nightly)<br/>train before forecast season"]
     FIT --> ART["🟡 win_prob_model.joblib"]
-    ART --> WEB["🩵 nfl-webd /predictions<br/>artifact read, never trains"]
+    ART --> REPORT["🟢 weekly picks and bracket → predictions.json"]
+    REPORT --> WEB["🩵 nfl-webd /predictions<br/>artifact read, never trains"]
     classDef ext fill:#3b1e4a,stroke:#9b41d9,color:#fff
     classDef guard fill:#4a1e3b,stroke:#d941a4,color:#fff
     classDef fn fill:#2d4a22,stroke:#6abf4b,color:#fff
@@ -264,12 +266,12 @@ flowchart TD
   network call (`_load_pbp_or_empty` checks membership first). A cache whose
   PBP source has a newer mtime is rebuilt automatically, so a mid-season PBP
   refresh cannot leave week-1-stub ratings in place all season.
-- `game_feature_row(rt, home, away, rests)` — the 14 features, **shared by
-  training and inference** so they can never drift (#18). None when a team
-  is unrated → caller skips the game.
+- `forecast_ratings` joins as-of scores and passer history to play efficiency.
+  `game_feature_row(rt, home, away, rests, neutral)` is shared by training,
+  weekly inference and simulated games. Only true home games get home field.
 - `build_model_frame(seasons)` — labeled game rows; drops unplayed games
-  (NaN scores) and ties (#28 — a tie is not a home loss); memoizes ratings
-  per (season, week) (#24: 1,087 games → ~72 lookups).
+  (NaN scores) and ties (#28 — a tie is not a home loss); computes ratings
+  once per (season, week), including the WC, DIV, CON and SB rounds.
 - `strategy_breakdown(pbp, team)` — situation splits for the Strategy page;
   empty split → None (JSON null, never NaN).
 
@@ -285,7 +287,7 @@ flowchart TD
     PRIOR -->|season| PREV["🟢 full prior-season efficiency"]
     FILTER --> EFF
     PREV --> EFF
-    CACHE --> ROW["🟢 game_feature_row<br/>14 features, train == inference"]
+    CACHE --> ROW["🟢 game_feature_row<br/>train == inference"]
     ROW --> FRAME["🟡 build_model_frame<br/>drop unplayed + ties"]
     classDef in fill:#1e3a5f,stroke:#4a90d9,color:#fff
     classDef fn fill:#2d4a22,stroke:#6abf4b,color:#fff
@@ -301,14 +303,20 @@ flowchart TD
 
 ---
 
-## model.py — calibrated win-probability model
+## strength.py and model.py — pregame margin and probability
 
-- `_make_estimator()` — StandardScaler → LogisticRegression, wrapped in
-  `CalibratedClassifierCV` (Platt/sigmoid, cv=5).
-- `train_and_persist(seasons)` — fits **two variants** on the same
-  leakage-safe features: `no_spread` (14 EPA/rest features) and
-  `with_spread` (+ Vegas line). Saves the bundle to
-  `data/processed/win_prob_model.joblib`, stamped with `sklearn_version`.
+[NFL forecast review](../NFL_FORECAST.md) has the papers, assumptions,
+scorecard, replay cutoffs and limitations.
+
+- `strength.snapshots()` — forward-only score filter with weekly and offseason
+  mean reversion. Shrinks the last lead passer's EPA and CPOE by exposure.
+  A week's inputs are recorded before any of its outcomes update the state.
+- `MarginModel.fit()` — ridge corrections to a team strength differential
+  or a published spread. Training errors set the probability scale and an
+  empirical margin band. No intercept: swapped neutral matchups complement.
+- `train_and_persist()` — fits `no_spread` and `with_spread` on prior seasons
+  only. `forecast_bundle()` checks feature and season compatibility before
+  using `data/processed/win_prob_model.joblib`.
 - `load_model()` — memoized; `_validate_bundle` rejects wrong-shape
   artifacts; `_replay_load_warnings` collapses ~50 duplicate
   InconsistentVersionWarnings into one precise version-skew warning.
@@ -318,7 +326,7 @@ flowchart TD
   log-loss / Brier for both variants + Vegas-favorite baseline. The producer
   picks train/test data-driven from `PBP_SEASONS` (two latest = holdout).
 - `time_series_cv(seasons)` — expanding window, each season tested on all
-  prior ones (min 50 rows per side). Includes the current in-season fold.
+  prior ones. Pools postseason picks and breaks them down by round.
 - `predict_2026(week)` — per-week as-of ratings; with_spread when the line
   is published, else no_spread; every row tagged with its `model`.
   Uncomputable weeks are skipped with a loud warning (never scored on
@@ -335,7 +343,7 @@ flowchart TD
     LOAD -->|invalid/missing| FALL["🟡 fallback_linear rows<br/>(tagged, not the model)"]
     LOAD -->|ok| PRED["🟢 predict_2026"]
     SCHED["🔵 2026 schedule"] --> PRED
-    ASOF["🟢 team_ratings_asof<br/>per game's own week"] --> PRED
+    ASOF["🟢 forecast_ratings<br/>per game's own week"] --> PRED
     PRED --> SP{"🩷 spread published?"}
     SP -->|yes| WS["🟢 with_spread variant"]
     SP -->|no| NS["🟢 no_spread variant"]
@@ -349,6 +357,18 @@ flowchart TD
     class JOB,FALL,OUT out
     class LOAD,WARN,SP guard
 ```
+
+---
+
+## bracket.py and playoffs.py — postseason paths
+
+`Standings` uses results and remaining game draws to select four division
+winners and three wild cards per conference. `conference_odds()` integrates
+the reseeded paths instead of sampling winners. `predict_big_game()` combines
+the two conditional distributions, locks completed playoff results, applies
+neutral win probabilities, and reports outright and conditional odds separately.
+The historical timeline never uses future closing lines. The pre-playoff title
+check in the report producer uses exactly the same code at the Week 18 cutoff.
 
 ---
 

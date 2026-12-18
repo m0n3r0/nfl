@@ -29,11 +29,13 @@ pub async fn dashboard(State(st): State<AppState>) -> Response {
     match artifacts::read_web_artifact(&st.cfg.root, "dashboard.json") {
         Some(mut a) => {
             if let Some(obj) = a.as_object_mut() {
-                if !obj.contains_key("big_game") {
-                    let bg = artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
-                        .and_then(|p| p.get("big_game").cloned())
-                        .unwrap_or(Value::Null);
-                    obj.insert("big_game".to_string(), bg);
+                if let Some(predictions) =
+                    artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
+                {
+                    for field in ["big_game", "season_summary"] {
+                        obj.entry(field)
+                            .or_insert_with(|| predictions[field].clone());
+                    }
                 }
             }
             pages::render(&st, "dashboard.html", a)
@@ -90,6 +92,21 @@ pub async fn player_detail(State(st): State<AppState>, Path(pid): Path<String>) 
     }
 }
 
+/// The HTML page and its JSON link must select the same snapshot, including W0.
+fn snapshot<'a>(a: &'a Value, requested: Option<&String>) -> Option<&'a Value> {
+    let latest = a.get("big_game").filter(|v| !v.is_null());
+    let Some(requested) = requested else {
+        return latest;
+    };
+    let week = requested.trim().parse::<u64>().ok()?;
+    if latest.and_then(|v| v["as_of_week"].as_u64()) == Some(week) {
+        return latest;
+    }
+    a.get("big_game_by_week")?
+        .get(week.to_string())
+        .filter(|v| !v.is_null())
+}
+
 /// /predictions?week=N&conf=AFC|NFC&as_of=W — Big Game forecast (week-by-week), upset watch, & weekly win probabilities.
 pub async fn predictions(
     State(st): State<AppState>,
@@ -98,26 +115,32 @@ pub async fn predictions(
     let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "predictions.json") else {
         return missing(&st, "Win Predictions");
     };
-    let week: Option<i64> = params.get("week").and_then(|s| s.trim().parse().ok());
+    let selected = snapshot(&a, params.get("as_of"));
+    let big_game = selected.unwrap_or(&a["big_game"]);
+    let latest_as_of = a["big_game"]["as_of_week"].as_i64();
+    let as_of = big_game["as_of_week"].as_i64();
+    let replay = as_of != latest_as_of;
+    let mut weeks = arr(a.get("weeks"));
+    let mut rows = arr(a.get("predictions"));
+    if replay {
+        weeks.retain(|w| w.as_i64() <= as_of);
+        rows.retain(|g| g["week"].as_i64() <= as_of && g["played"] == true);
+    }
+    // Default to the next slate. An explicit empty value is "all weeks".
+    let week = match params.get("week") {
+        Some(v) => v.trim().parse::<i64>().ok(),
+        None if replay => as_of,
+        None => a["season_summary"]["next_week"].as_i64(),
+    }
+    .filter(|w| weeks.iter().any(|v| v.as_i64() == Some(*w)));
     let conf = params
         .get("conf")
         .map(|s| s.trim().to_uppercase())
         .filter(|s| s == "AFC" || s == "NFC")
         .unwrap_or_default();
-    let mut rows = arr(a.get("predictions"));
     if let Some(w) = week {
         rows.retain(|g| g.get("week").and_then(Value::as_i64) == Some(w));
     }
-    let default_big_game = a.get("big_game").cloned().unwrap_or(Value::Null);
-    let latest_as_of = default_big_game.get("as_of_week").and_then(Value::as_i64);
-    let as_of: Option<i64> = params
-        .get("as_of")
-        .and_then(|s| s.trim().parse().ok())
-        .or(latest_as_of);
-    let big_game = as_of
-        .and_then(|w| a.get("big_game_by_week").and_then(|m| m.get(w.to_string())))
-        .cloned()
-        .unwrap_or(default_big_game);
     let mut bg_teams = arr(big_game.get("teams"));
     if !conf.is_empty() {
         bg_teams.retain(|t| t.get("conference").and_then(Value::as_str) == Some(conf.as_str()));
@@ -125,13 +148,15 @@ pub async fn predictions(
     let ctx = json!({
         "predictions": rows, "week": week, "conf": conf,
         "as_of": as_of, "latest_as_of": latest_as_of,
-        "weeks": a.get("weeks").cloned().unwrap_or(json!([])),
+        "weeks": weeks, "replay": replay,
+        "unknown_snapshot": params.contains_key("as_of") && selected.is_none(),
+        "all_weeks": params.get("week").is_some_and(|w| w.is_empty()),
         "season": a.get("season").cloned().unwrap_or(Value::Null),
-        "season_summary": a.get("season_summary").cloned().unwrap_or(Value::Null),
+        "season_summary": if replay { None } else { a.get("season_summary") },
         "big_game": big_game,
         "big_game_teams": bg_teams,
         "big_game_timeline": arr(a.get("big_game_timeline")),
-        "upset_watch": arr(a.get("upset_watch")),
+        "upset_watch": if replay { vec![] } else { arr(a.get("upset_watch")) },
     });
     pages::render(&st, "predictions.html", ctx)
 }
@@ -159,6 +184,11 @@ pub async fn ratings(
         .get("week")
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(default_week);
+    let max_week = if season == default_season {
+        a["latest_week"].as_i64().unwrap_or(18).max(18)
+    } else {
+        23
+    };
     let rows = arr(a
         .get("ratings")
         .and_then(|t| t.get(format!("{season}-{week}"))));
@@ -175,8 +205,14 @@ pub async fn ratings(
     let best_off = rows
         .iter()
         .max_by(|x, y| {
-            let a = x.get("off_epa_per_play").and_then(Value::as_f64).unwrap_or(f64::NEG_INFINITY);
-            let b = y.get("off_epa_per_play").and_then(Value::as_f64).unwrap_or(f64::NEG_INFINITY);
+            let a = x
+                .get("off_epa_per_play")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NEG_INFINITY);
+            let b = y
+                .get("off_epa_per_play")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NEG_INFINITY);
             a.total_cmp(&b)
         })
         .cloned()
@@ -184,15 +220,21 @@ pub async fn ratings(
     let best_def = rows
         .iter()
         .min_by(|x, y| {
-            let a = x.get("def_epa_allowed_per_play").and_then(Value::as_f64).unwrap_or(f64::INFINITY);
-            let b = y.get("def_epa_allowed_per_play").and_then(Value::as_f64).unwrap_or(f64::INFINITY);
+            let a = x
+                .get("def_epa_allowed_per_play")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::INFINITY);
+            let b = y
+                .get("def_epa_allowed_per_play")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::INFINITY);
             a.total_cmp(&b)
         })
         .cloned()
         .unwrap_or(Value::Null);
     let best_net = rows.first().cloned().unwrap_or(Value::Null);
     let ctx = json!({
-        "ratings": rows, "season": season, "week": week,
+        "ratings": rows, "season": season, "week": week, "max_week": max_week,
         "seasons": seasons, "notice": notice,
         "best_net": best_net, "best_off": best_off, "best_def": best_def,
     });
@@ -249,8 +291,14 @@ pub async fn sos(State(st): State<AppState>) -> Response {
                     .iter()
                     .filter(|r| r.get("remaining_sos").and_then(Value::as_f64).is_some())
                     .max_by(|x, y| {
-                        let a = x.get("remaining_sos").and_then(Value::as_f64).unwrap_or(f64::NEG_INFINITY);
-                        let b = y.get("remaining_sos").and_then(Value::as_f64).unwrap_or(f64::NEG_INFINITY);
+                        let a = x
+                            .get("remaining_sos")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(f64::NEG_INFINITY);
+                        let b = y
+                            .get("remaining_sos")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(f64::NEG_INFINITY);
                         a.total_cmp(&b)
                     })
                     .cloned()
@@ -285,16 +333,18 @@ pub async fn api_predictions(
     Json(Value::Array(rows)).into_response()
 }
 
-/// /api/big-game — 2026 Big Game & playoff simulation payload as JSON.
-pub async fn api_big_game(State(st): State<AppState>) -> Response {
+/// /api/big-game?as_of=W — selected playoff simulation as JSON.
+pub async fn api_big_game(
+    State(st): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
     match artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
-        .and_then(|a| a.get("big_game").cloned())
-        .filter(|v| !v.is_null())
+        .and_then(|a| snapshot(&a, params.get("as_of")).cloned())
     {
         Some(bg) => Json(bg).into_response(),
         None => (
             StatusCode::NOT_FOUND,
-            Json(json!({"error": "big_game prediction not built yet"})),
+            Json(json!({"error": "forecast snapshot unavailable"})),
         )
             .into_response(),
     }

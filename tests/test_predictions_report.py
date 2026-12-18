@@ -44,6 +44,10 @@ def fake_engine(monkeypatch):
         "folds": [{"test_season": 2024, "accuracy": 0.695}],
     })
     monkeypatch.setattr(pr.model, "train_and_persist", lambda: {"n_train": 1000})
+    monkeypatch.setattr(pr, "forecast_coverage", lambda: {"finals": 1, "complete": True})
+    monkeypatch.setattr(pr.ingest, "load_schedule", lambda season: pd.DataFrame({
+        "week": [1], "home_team": ["BUF"], "away_team": ["KC"], "home_score": [27], "away_score": [20],
+    }))
     monkeypatch.setattr(pr.model, "predict_2026", lambda week=None: pd.DataFrame({
         "week": [1], "gameday": ["2026-09-10"], "home_team": ["BUF"], "away_team": ["KC"],
         "home_win_prob": [0.62], "epa_diff": [0.08], "spread": [None],
@@ -159,3 +163,38 @@ def test_predictions_null_spread_stays_null(tmp_path, fake_engine):
     assert p["big_game"]["predicted_winner"]["team"] == "SF"
     assert p["season_summary"]["model_correct"] == 1
     assert p["season_summary"]["model_accuracy"] == 1.0
+    assert p["season_summary"]["coverage"]["complete"]
+    assert len(p["big_game_timeline"]) == 14
+    assert p["big_game_by_week"]["13"] == p["big_game"]
+
+
+def test_upset_watch_needs_real_moneylines_and_ignores_spread_model():
+    # Even a huge model disagreement isn't a market comparison without a quote.
+    row = {"week": 15, "home_team": "ATL", "away_team": "NO", "no_spread_prob": 0.41,
+           "home_win_prob": 0.80, "spread": 2.5, "played": False}
+    assert not pr.upset_candidates([row, dict(row, market_prob=0.5)])
+    quoted = dict(row, market_prob=0.61)
+    out = pr.upset_candidates([quoted, dict(quoted, played=True)])
+    assert len(out) == 1
+    assert out[0]["underdog"] == "NO" and out[0]["dog_mkt_pct"] == 39.0
+    assert out[0]["edge_pct"] == 20.0
+
+
+def test_refresh_includes_weekly_player_feed(tmp_path, fake_engine, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pr.ingest, "download", lambda name, **kw: calls.append((name, kw)))
+    monkeypatch.setattr(pr.ingest, "download_asset", lambda tag, name, **kw: calls.append((tag, kw)))
+    pr.build_all(tmp_path, refresh=True)
+    assert [c[0] for c in calls] == ["games", "pbp", "player_week_stats"]
+    assert all(kw["refresh"] for _, kw in calls)
+
+
+def test_bracket_check_precedes_playoffs_and_separates_winner_from_favorite(monkeypatch):
+    def replay(season, as_of_week, n_sims, seed):
+        assert season == 2025 and as_of_week == 18
+        rows = [{"team": "SF", "win_big_game_pct": 20.0}, {"team": "BUF", "win_big_game_pct": 10.0}]
+        return {"teams": rows, "predicted_winner": rows[0]}
+    monkeypatch.setattr(pr.playoffs, "predict_big_game", replay)
+    sb = {"season": 2025, "winner": "BUF"}
+    pr.add_bracket_replays({"postseason": {"super_bowls": [sb]}})
+    assert sb["after_week_18"] == {"favorite": "SF", "favorite_pct": 20.0, "winner_pct": 10.0}

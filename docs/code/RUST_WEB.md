@@ -33,7 +33,7 @@ router, serve. `--repo-root`/env make tests and alternate checkouts work.
   `/cron`, `/logos/<file>`,
   `/live-points`, `/ws`; analytics: `/dashboard`, `/players`,
   `/player/<id>`, `/predictions`, `/ratings`, `/strategy`, `/sos`,
-  `/api/predictions`, `/api/modelcard`. Unknown → plain 404 (there is no
+  `/api/predictions`, `/api/modelcard`, `/api/big-game`. Unknown → plain 404 (there is no
   upstream anymore).
 - `spawn_live_watcher()` — 2s mtime poll of `logs/live-points.json` →
   broadcasts the new payload to every WebSocket client (the League page's
@@ -140,12 +140,17 @@ The Flask replacement. Every handler: read the section artifact from
 used. Missing artifact → `analytics_missing.html` (honest notice naming
 the producer command), never an error stack or fake data.
 
-- `dashboard` — model metrics + top players + predictions preview.
+- `dashboard` — current replay, historical playoff checks, model metrics,
+  top fantasy players and a Super Bowl preview.
 - `players` — full board with `?q=` search + `?pos=` filter (Rust-side).
 - `player` — per-player file `players/<id>.json` + weekly history table.
-- `predictions` — week filter; `ratings` — season/week combo lookup;
+- `predictions` — next slate by default, `?week=` for all, `?conf=AFC` or
+  `?conf=NFC` for standings. `?as_of=W` selects a bracket snapshot and hides
+  later results/lines. `ratings` — season/week combo lookup;
   `strategy` — team/season splits; `sos` — ranking table.
 - `api_predictions` / `api_modelcard` — JSON straight from artifacts.
+  `api_big_game` uses the same snapshot selection as the HTML page, returning
+  404 for an unavailable cutoff rather than substituting the latest.
 - `read_section` — tolerant JSON read (missing/corrupt → None → notice).
 
 ```mermaid

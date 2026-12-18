@@ -114,3 +114,47 @@ def test_predict_big_game_simulation_invariants():
     )
     assert bg["predicted_winner"]["team"] == bg2["predicted_winner"]["team"]
     assert bg["predicted_winner"]["win_big_game_pct"] == bg2["predicted_winner"]["win_big_game_pct"]
+
+
+def test_snapshots_ignore_future_scores_odds_and_starters():
+    games, ratings = _synthetic_schedule(), _synthetic_ratings()
+    before = playoffs.predict_big_game(games=games, ratings=ratings, n_sims=50, as_of_week=1)
+    games.loc[games.week > 1, ["home_score", "away_score"]] = [49, 0]
+    games["spread_line"] = 20.5
+    games["home_rest"] = 17
+    games["home_qb_id"] = "future-qb"
+    after = playoffs.predict_big_game(games=games, ratings=ratings, n_sims=50, as_of_week=1)
+    assert before == after
+    assert before["uses_spreads"] is False
+    assert before["games_played"] == 16 and before["games_remaining"] == 32
+
+
+def test_end_of_regular_season_uses_week_18_and_no_in_season_fit(monkeypatch):
+    games = _synthetic_schedule()
+    calls = []
+
+    def ratings(season, week):
+        calls.append((season, week))
+        return _synthetic_ratings()
+
+    monkeypatch.setattr(playoffs.features, "forecast_ratings", ratings)
+    monkeypatch.setattr(playoffs.model, "forecast_bundle", lambda season: None)
+    playoffs.predict_big_game(games=games, n_sims=10, as_of_week=18)
+    assert calls == [(2026, 19)]
+    with pytest.raises(ValueError, match="predate"):
+        playoffs.predict_big_game(games=games, ratings=_synthetic_ratings(), n_sims=10,
+                                  bundle={"seasons": [2025, 2026]})
+
+
+@pytest.mark.slow
+def test_completed_rounds_eliminate_teams_and_final_is_locked():
+    fit = playoffs.model.forecast_bundle(2025)
+    for week, alive in ((18, 14), (19, 8), (20, 4), (21, 2)):
+        bg = playoffs.predict_big_game(2025, as_of_week=week, n_sims=20, bundle=fit)
+        assert sum(t["make_big_game_pct"] > 0 for t in bg["teams"]) == alive
+        assert not bg["final"]
+    assert bg["projected_matchup"]["matchup_pct"] == 100
+    assert bg["predicted_winner"]["win_big_game_pct"] < 100
+    final = playoffs.predict_big_game(2025, as_of_week=22, n_sims=20, bundle=fit)
+    assert final["predicted_winner"]["team"] == final["final"]["winner"]
+    assert final["predicted_winner"]["win_big_game_pct"] == 100

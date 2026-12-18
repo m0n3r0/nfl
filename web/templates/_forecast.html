@@ -1,0 +1,52 @@
+{# Shared presentation for the two artifacts. No model math in the web layer. #}
+{% macro logo(team, size='') -%}
+<img class="nfl-logo{{ size }}" src="/logos/nfl_{{ team }}.png" alt="" onerror="this.style.display='none'">
+{%- endmacro %}
+{% macro pct(rate) -%}
+{% if rate is defined and rate is not none %}{{ (rate * 100)|round(1) }}%{% else %}—{% endif %}
+{%- endmacro %}
+{% macro signed(value) -%}
+{% if value is defined and value is not none %}{{ '+' if value > 0 else '' }}{{ value }}{% else %}—{% endif %}
+{%- endmacro %}
+{% macro cutoff(bg) -%}
+{% if not bg.as_of_week %}Preseason{% elif bg.week_complete is false %}Week {{ bg.as_of_week }} · {{ bg.week_finals }}/{{ bg.week_total }} final{% else %}Through Week {{ bg.as_of_week }}{% endif %}
+{%- endmacro %}
+{% macro styles() %}
+<style>
+  .wrap { font-variant-numeric: tabular-nums; }
+  .wrap [id] { scroll-margin-top: 130px; }
+  .wrap .muted, .wrap .page-sub, .wrap th, .wrap .kpi-label { color: var(--text-soft); }
+  .wrap p { line-height: 1.5; }
+  .wrap h2 { margin: 0; }
+  .wrap details > summary { color: var(--link); cursor: pointer; font-size: 13px; font-weight: 600; padding: 9px 0; }
+  .wrap summary:hover { color: var(--link-hover); }
+  .wrap .table-wrap { margin: 0 -4px; padding: 0 4px; }
+  .wrap table { line-height: 1.45; }
+  .wrap .bar { margin: 4px 0; }
+  .wrap .card { padding: 18px; border-radius: 12px; }
+  .wrap .section-bar { margin: 0; }
+  .overline { color: var(--text-soft); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
+  .forecast-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .forecast-header .pill { white-space: nowrap; }
+  .forecast-meta { font-size: 12px; color: var(--text-soft); margin: 6px 0 0; }
+  .forecast-link { font-size: 13px; font-weight: 600; text-decoration: none; }
+  .forecast-link:hover { text-decoration: underline; }
+  .forecast-focus { color: var(--text-strong); font-size: 21px; font-weight: 750; letter-spacing: -.015em; margin: 8px 0; }
+  .forecast-note { padding-top: 12px; border-top: 1px solid var(--border-strong); font-size: 13px; color: var(--text-soft); margin: 14px 0 0; }
+  .forecast-note b { color: var(--text-strong); }
+  @media(max-width: 760px) {
+    header { position: static; padding: 0 10px; }
+    .nav-sep { display: none; }
+    header .tab { font-size: 12px; padding: 9px 6px; }
+    header .nav-label { font-size: 9px; }
+    .wrap { margin: 15px auto; padding: 0 12px; }
+    .wrap .card { padding: 13px; }
+    .wrap [id] { scroll-margin-top: 10px; }
+    .wrap .page-head h1 { font-size: 22px; }
+    .wrap .toolbar { gap: 6px; }
+    .wrap .btn { padding: 7px 9px; }
+    .wrap .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .wrap .kpi { padding: 12px; }
+  }
+</style>
+{% endmacro %}

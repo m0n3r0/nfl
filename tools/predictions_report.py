@@ -48,18 +48,20 @@ from src.config import (  # noqa: E402
     league_preset,
 )
 
-
-# The two most recent completed seasons are the honest holdout: training on
+# The two most recent seasons (including season to date) are the holdout: train on
 # everything strictly earlier, testing on the latest data. PBP_SEASONS already
 # carries the available seasons, so this never goes stale when a new season
 # publishes (the old hardcoded (2022,2023)/(2024,2025) ignored 2026 entirely).
 EVAL_TEST_SEASONS = tuple(PBP_SEASONS[-2:])
 EVAL_TRAIN_SEASONS = tuple(PBP_SEASONS[:-2])
+SIMULATIONS = 5000
 
 
 def records(df: pd.DataFrame) -> list:
     """DataFrame -> JSON-safe records (numpy scalars + NaN handled by pandas)."""
-    return json.loads(df.to_json(orient="records"))
+    text = df.to_json(orient="records")
+    assert text is not None  # no destination file was supplied
+    return json.loads(text)
 
 
 def _jsonable(obj):
@@ -70,12 +72,65 @@ def _jsonable(obj):
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp.{int(time.time() * 1000)}")
-    tmp.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
 def seasons_all() -> list:
     return sorted(set(list(PBP_SEASONS) + [STATS_SEASON]))
+
+
+def forecast_coverage() -> dict:
+    """Count matching final-game IDs, not just the highest week in each feed."""
+    games = ingest.load_schedule(season=SCHEDULE_SEASON)
+    ids = set(games.dropna(subset=["home_score", "away_score"]).game_id)
+    plays = pd.read_csv(ingest.download_asset("pbp", f"play_by_play_{SCHEDULE_SEASON}.csv"),
+                        usecols=["game_id", "play_type", "epa"])
+    pbp_ids = set(plays.loc[plays.play_type.isin(["pass", "run"]) & plays.epa.notna(), "game_id"])
+    weekly = ingest.load("player_week_stats", stats_season=SCHEDULE_SEASON)
+    weekly = weekly[weekly.game_id.isin(ids)]
+    qbs = weekly[(weekly.position == "QB") & (weekly.attempts + weekly.sacks_suffered > 0)]
+    return {"finals": len(ids), "pbp_games": len(pbp_ids & ids),
+            "player_games": int(weekly.game_id.nunique()), "players": int(weekly.player_id.nunique()),
+            "qb_games": int(qbs.game_id.nunique()), "qbs": int(qbs.player_id.nunique()),
+            "complete": ids <= pbp_ids and ids <= set(qbs.game_id)}
+
+
+def upset_candidates(predictions: list[dict]) -> list[dict]:
+    """Compare independent picks only with real, normalized two-sided quotes."""
+    rows: list[dict] = []
+    for game in predictions:
+        market, independent = game.get("market_prob"), game.get("no_spread_prob")
+        if game.get("played") or market in (None, 0.5) or independent is None:
+            continue
+        home_fav = market > 0.5
+        dog_market = 1 - market if home_fav else market
+        dog_model = 1 - independent if home_fav else independent
+        gap = round((dog_model - dog_market) * 100, 1)
+        if gap < 5 and dog_model < 0.5:
+            continue
+        rows.append({"week": game["week"], "gameday": game.get("gameday"),
+                     "away_team": game["away_team"], "home_team": game["home_team"],
+                     "favorite": game["home_team"] if home_fav else game["away_team"],
+                     "underdog": game["away_team"] if home_fav else game["home_team"],
+                     "spread": game.get("spread"), "dog_mkt_pct": round(dog_market * 100, 1),
+                     "dog_epa_pct": round(dog_model * 100, 1), "edge_pct": gap,
+                     "reason": "Independent favorite" if dog_model > 0.5 else "Closer than the market"})
+    return sorted(rows, key=lambda r: (-r["edge_pct"], r["week"]))[:8]
+
+
+def add_bracket_replays(cv: dict) -> None:
+    """Separate choosing the champion before the playoffs from predicting a
+    known Super Bowl pairing. Only look up the actual winner *after* replay.
+    """
+    for final in cv.get("postseason", {}).get("super_bowls", []):
+        replay = playoffs.predict_big_game(season=final["season"], as_of_week=18,
+                                           n_sims=SIMULATIONS, seed=42)
+        favorite = replay["predicted_winner"]
+        winner = next(t for t in replay["teams"] if t["team"] == final["winner"])
+        final["after_week_18"] = {"favorite": favorite["team"],
+                                  "favorite_pct": favorite["win_big_game_pct"],
+                                  "winner_pct": winner["win_big_game_pct"]}
 
 
 def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
@@ -85,12 +140,12 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
     summary: dict = {"generated_at": now, "sections": [], "errors": {}}
 
     if refresh:
-        # Pull the latest schedule (with game scores/spreads) and in-season PBP
-        # so predictions and Big Game simulations reflect the latest week.
+        # The QB history is a distinct feed; don't wait for the fantasy job.
         try:
             ingest.download("games", refresh=True)
             ingest.download_asset("pbp", f"play_by_play_{SCHEDULE_SEASON}.csv", refresh=True)
-        except Exception as exc:
+            ingest.download("player_week_stats", stats_season=SCHEDULE_SEASON, refresh=True)
+        except Exception as exc:  # noqa: BLE001 - serve cached data with an explicit refresh warning
             summary["errors"]["refresh"] = f"{type(exc).__name__}: {exc}"
             print(f"FAIL  refresh: {exc}", file=sys.stderr, flush=True)
 
@@ -99,7 +154,7 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
             fn()
             summary["sections"].append(name)
             print(f"  ok  {name}", flush=True)
-        except Exception as exc:  # fail-soft: one section never blocks the rest
+        except Exception as exc:  # noqa: BLE001 - isolate failures at each artifact boundary
             summary["errors"][name] = f"{type(exc).__name__}: {exc}"
             print(f"FAIL  {name}: {exc}", file=sys.stderr, flush=True)
 
@@ -108,7 +163,7 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
     try:
         c = corpus.build(preset=league_preset())
         proj = projections.project_players(c)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - top-level report must return a failed summary
         summary["errors"]["corpus"] = f"{type(exc).__name__}: {exc}"
         print(f"FAIL corpus: {exc}", file=sys.stderr)
         return summary
@@ -119,6 +174,7 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
         nonlocal evaluation
         ev = model.train_and_evaluate(EVAL_TRAIN_SEASONS, EVAL_TEST_SEASONS)
         cv = model.time_series_cv(PBP_SEASONS)
+        add_bracket_replays(cv)
         evaluation = {"evaluation": ev, "cv": cv}
         write_json(out / "dashboard.json", {
             "generated_at": now,
@@ -132,9 +188,12 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
                 "model_no_spread": ev["model_no_spread"],
                 "model_with_spread": ev["model_with_spread"],
                 "vegas": ev["vegas_baseline_accuracy"],
+                "n_favorites": ev.get("n_favorites", ev["n_test"]),
+                "n_train": ev.get("n_train"),
                 "n_test": ev["n_test"],
                 "cv_mean": cv["mean_accuracy"],
                 "cv_folds": cv["folds"],
+                "postseason": cv.get("postseason"),
             },
         })
 
@@ -169,10 +228,7 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
             })
 
     def _predictions():
-        # The served model must reflect the latest published data. The nightly
-        # producer is the ONLY place that trains offline; the web never trains.
-        # Re-fitting is ~1s over 1,231 rows, so do it on every artifact build
-        # rather than trusting an artifact whose data may be a week old.
+        # Rebuild with corrected prior seasons, never with 2026 outcomes.
         bundle = model.train_and_persist()
         preds = model.predict_2026(week=None)
         pred_rows = records(preds)
@@ -180,126 +236,59 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
         # In-season accuracy summary on completed non-tie games so far.
         decided = [r for r in pred_rows if r.get("correct") is not None]
         correct_n = sum(1 for r in decided if r["correct"])
+        independent = [r for r in decided if r.get("no_spread_correct") is not None]
+        no_line_hits = sum(r["no_spread_correct"] for r in independent)
+        lined = [r for r in decided if r.get("spread") not in (0, None)]
         season_summary = {
             "games_total": len(pred_rows),
             "games_played": sum(1 for r in pred_rows if r.get("played")),
             "games_decided": len(decided),
             "model_correct": correct_n,
             "model_accuracy": round(correct_n / len(decided), 4) if decided else None,
+            "independent_correct": no_line_hits,
+            "independent_accuracy": round(no_line_hits / len(independent), 4) if independent else None,
+            "favorite_games": len(lined),
+            "favorite_agreement": sum((g["pick"] == g["home_team"]) == (g["spread"] > 0) for g in lined),
+            "next_week": min((r["week"] for r in pred_rows if not r.get("played")), default=None),
+            "coverage": forecast_coverage(),
+            "refresh_failed": "refresh" in summary["errors"],
         }
 
         bundle_ok = bundle if isinstance(bundle, dict) and "no_spread" in bundle else None
         big_game = playoffs.predict_big_game(
             season=SCHEDULE_SEASON,
-            n_sims=5000,
+            n_sims=SIMULATIONS,
             seed=42,
             bundle=bundle_ok,
         )
         latest_as_of = int(big_game.get("as_of_week", 0)) if isinstance(big_game, dict) else 0
         big_game_by_week: dict[str, dict] = {}
         big_game_timeline: list[dict] = []
-        try:
-            preseason_bg = playoffs.predict_big_game(
-                season=SCHEDULE_SEASON,
-                n_sims=2000,
-                seed=42,
-                bundle=bundle_ok,
-                as_of_week=0,
-            )
-            big_game = playoffs.attach_preseason_comparison(big_game, preseason_bg)
-            big_game_by_week["0"] = playoffs.attach_preseason_comparison(dict(preseason_bg), preseason_bg)
-            for wk in range(1, latest_as_of):
-                wk_bg = playoffs.predict_big_game(
-                    season=SCHEDULE_SEASON,
-                    n_sims=2000,
-                    seed=42,
-                    bundle=bundle_ok,
-                    as_of_week=wk,
-                )
-                big_game_by_week[str(wk)] = playoffs.attach_preseason_comparison(wk_bg, preseason_bg)
-            big_game_by_week[str(latest_as_of)] = big_game
-            for wk in range(0, latest_as_of + 1):
-                snap = big_game_by_week.get(str(wk))
-                if not snap or not snap.get("predicted_winner"):
-                    continue
-                pw = snap["predicted_winner"]
-                pm = snap.get("projected_matchup") or {}
-                big_game_timeline.append({
-                    "as_of_week": wk,
-                    "label": "Pre" if wk == 0 else f"W{wk}",
-                    "favorite": pw["team"],
-                    "favorite_name": pw["name"],
-                    "win_pct": pw["win_big_game_pct"],
-                    "afc_team": pm.get("afc_team"),
-                    "nfc_team": pm.get("nfc_team"),
-                    "matchup_pct": pm.get("matchup_pct"),
-                })
-        except Exception:
-            big_game_by_week[str(latest_as_of)] = big_game
-
-        # Upset Watch: upcoming unplayed games ranked by surprise potential
-        # (EPA model vs Vegas spread disagreement, rest advantage, or coin-flip variance).
-        upset_watch: list[dict] = []
-        for r in pred_rows:
-            if r.get("played"):
-                continue
-            p_mkt = r.get("home_win_prob")
-            p_epa = r.get("epa_win_prob", p_mkt)
-            if p_mkt is None or p_epa is None:
-                continue
-            spread = r.get("spread")
-            rest_diff = float(r.get("rest_diff") or 0.0)
-            # Determine market favorite vs underdog (from spread when available, else model).
-            if spread is not None and spread != 0:
-                home_is_fav = float(spread) > 0
-            else:
-                home_is_fav = float(p_mkt) >= 0.5
-            fav = r["home_team"] if home_is_fav else r["away_team"]
-            dog = r["away_team"] if home_is_fav else r["home_team"]
-            dog_mkt = (1.0 - float(p_mkt)) if home_is_fav else float(p_mkt)
-            dog_epa = (1.0 - float(p_epa)) if home_is_fav else float(p_epa)
-            edge = round((dog_epa - dog_mkt) * 100.0, 1)
-            dog_rest_edge = (-rest_diff) if home_is_fav else rest_diff
-            reasons = []
-            if dog_epa >= 0.5 and dog_mkt < 0.5:
-                reasons.append("EPA model flips pick to underdog")
-            elif edge >= 5.0:
-                reasons.append(f"EPA model +{edge}% higher on underdog than Vegas")
-            if dog_rest_edge >= 3.0:
-                reasons.append(f"Underdog has +{int(dog_rest_edge)}d rest edge")
-            if 0.38 <= dog_epa <= 0.62 and not reasons:
-                reasons.append("High-variance coin-flip EPA matchup")
-            if not reasons:
-                continue
-            # Score prioritizes model-vs-market disagreement, then flip, then rest edge.
-            score = max(0.0, edge) + (8.0 if dog_epa >= 0.5 and dog_mkt < 0.5 else 0.0) + max(0.0, dog_rest_edge)
-            upset_watch.append({
-                "week": r["week"],
-                "gameday": r.get("gameday"),
-                "away_team": r["away_team"],
-                "home_team": r["home_team"],
-                "favorite": fav,
-                "underdog": dog,
-                "spread": spread,
-                "dog_mkt_pct": round(dog_mkt * 100.0, 1),
-                "dog_epa_pct": round(dog_epa * 100.0, 1),
-                "edge_pct": edge,
-                "dog_rest_edge": int(dog_rest_edge),
-                "reason": " · ".join(reasons),
-                "score": round(score, 2),
+        for wk in range(latest_as_of + 1):
+            snap = big_game if wk == latest_as_of else playoffs.predict_big_game(
+                season=SCHEDULE_SEASON, n_sims=SIMULATIONS, seed=42, bundle=bundle_ok, as_of_week=wk)
+            snap["generated_at"] = now
+            if wk:
+                playoffs.attach_preseason_comparison(snap, big_game_by_week["0"])
+            big_game_by_week[str(wk)] = snap
+            pw = snap["predicted_winner"]
+            pm = snap.get("projected_matchup") or {}
+            big_game_timeline.append({
+                "as_of_week": wk, "label": "Pre" if wk == 0 else f"W{wk}",
+                "favorite": pw["team"], "favorite_name": pw["name"], "win_pct": pw["win_big_game_pct"],
+                "afc_team": pm.get("afc_team"), "nfc_team": pm.get("nfc_team"),
+                "matchup_pct": pm.get("matchup_pct"),
             })
-        upset_watch.sort(key=lambda x: (-x["score"], x["week"]))
-        upset_watch = upset_watch[:8]
 
         write_json(out / "predictions.json", {
             "generated_at": now,
             "season": SCHEDULE_SEASON,
-            "weeks": list(range(1, 19)),
+            "weeks": sorted(set(range(1, 19)) | {r["week"] for r in pred_rows}),
             "season_summary": season_summary,
             "big_game": _jsonable(big_game),
             "big_game_by_week": _jsonable(big_game_by_week),
             "big_game_timeline": _jsonable(big_game_timeline),
-            "upset_watch": _jsonable(upset_watch),
+            "upset_watch": upset_candidates(pred_rows),
             "predictions": pred_rows,
         })
 
@@ -310,12 +299,13 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
             g_cur = ingest.load_schedule(season=SCHEDULE_SEASON)
             played_cur = g_cur.dropna(subset=["home_score", "away_score"])
             if not played_cur.empty:
-                latest_week = min(18, int(played_cur["week"].max()) + 1)
-        except Exception:
-            latest_week = 1
+                latest_week = int(played_cur["week"].max()) + 1
+        except (OSError, KeyError, ValueError) as exc:
+            print(f"WARN  ratings: cannot determine latest week: {exc}", file=sys.stderr)
 
         for season in seasons_all():
-            for week in range(1, 19):
+            last = max(18, latest_week) if season == SCHEDULE_SEASON else 23
+            for week in range(1, last + 1):
                 rt = features.team_ratings_asof(season, week, refresh=False)
                 if rt is None or rt.empty:
                     table[f"{season}-{week}"] = []
@@ -392,8 +382,8 @@ def build_all(out: Path = ROOT / "data" / "web", refresh: bool = False) -> dict:
                 vals = [float(td_map[o["opponent"]]) for o in opps if o["opponent"] in td_map]
                 if vals:
                     rem_sos_by_team[t] = round(sum(vals) / len(vals), 3)
-        except Exception:
-            pass
+        except (OSError, KeyError, ValueError) as exc:
+            print(f"WARN  sos: missing remaining schedule: {exc}", file=sys.stderr)
 
         enriched = []
         n_rows = len(sos_df)
@@ -432,7 +422,7 @@ def main() -> int:
     parser.add_argument("--out", default=str(ROOT / "data" / "web"),
                         help="artifact directory (default: data/web)")
     parser.add_argument("--refresh", action="store_true",
-                        help="re-download games.csv and current-season PBP before building")
+                        help="refresh schedules, play-by-play and weekly player stats before building")
     args = parser.parse_args()
     print(f"building prediction-engine artifacts -> {args.out}", flush=True)
     summary = build_all(Path(args.out), refresh=args.refresh)

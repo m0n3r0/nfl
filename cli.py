@@ -19,10 +19,14 @@ from __future__ import annotations
 import argparse
 import sys
 
-from src import ingest, scoring, lineup, corpus, projections, analysis, model, playoffs
-from src.config import (FANTASY_POSITIONS, SCORING_PRESETS, SCHEDULE_SEASON,
-                        STATS_SEASON, league_preset)
-
+from src import analysis, corpus, ingest, lineup, model, playoffs, projections, scoring
+from src.config import (
+    FANTASY_POSITIONS,
+    SCHEDULE_SEASON,
+    SCORING_PRESETS,
+    STATS_SEASON,
+    league_preset,
+)
 
 SCORING_CHOICES = list(SCORING_PRESETS)
 NFLVERSE_SCORING_CHOICES = ["standard", "ppr", "half-ppr"]
@@ -158,7 +162,7 @@ def cmd_sos(args) -> int:
 
 def cmd_predict(args) -> int:
     preds = model.predict_2026(week=args.week)
-    title = f"2026" + (f" Week {args.week}" if args.week else " (all weeks)")
+    title = f"{SCHEDULE_SEASON}" + (f" Week {args.week}" if args.week else " (all weeks)")
     print(f"\n=== {title} win probabilities ===")
     _print_table(preds)
     return 0
@@ -170,13 +174,17 @@ def cmd_big_game(args) -> int:
     afc = bg["afc_favorite"]
     nfc = bg["nfc_favorite"]
     pm = bg["projected_matchup"]
-    print(f"\n=== {bg['season']} Big Game Prediction (through Week {bg['as_of_week']}, {bg['n_sims']} sims) ===")
-    print(f"  Predicted Champion : {w['team']} {w['name']} ({w['record']}) — {w['win_big_game_pct']}% win | {w['make_big_game_pct']}% finalist")
+    print(f"\n=== {bg['season']} Big Game · Week {bg['as_of_week']} ({bg['week_finals']}/{bg['week_total']} finals) "
+          f"· {bg['n_sims']} regular-season draws + exact playoff paths ===")
+    print(f"  {'Champion' if bg['final'] else 'Title favorite':<18}: {w['team']} {w['name']} ({w['record']}) — {w['win_big_game_pct']}% win | {w['make_big_game_pct']}% finalist")
     print(f"  AFC Favorite       : {afc['team']} {afc['name']} ({afc['record']}) — {afc['make_big_game_pct']}% finalist | {afc['win_big_game_pct']}% win")
     print(f"  NFC Favorite       : {nfc['team']} {nfc['name']} ({nfc['record']}) — {nfc['make_big_game_pct']}% finalist | {nfc['win_big_game_pct']}% win")
-    if pm:
+    if pm and not bg["final"]:
         print(f"  Most Likely Final  : {pm['afc_team']} ({pm['afc_record']}) vs {pm['nfc_team']} ({pm['nfc_record']}) — {pm['matchup_pct']}% chance "
               f"(neutral: {pm['afc_team']} {pm['afc_win_prob']}% / {pm['nfc_team']} {pm['nfc_win_prob']}%)")
+        if "margin" in pm:
+            print(f"  If they meet       : {pm['favored']} by {pm['margin']} · no spread · "
+                  f"last lead passers: {pm['afc_qb']} / {pm['nfc_qb']}")
     import pandas as pd
     rows = []
     for r in bg["teams"][:args.top]:

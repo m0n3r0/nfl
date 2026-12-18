@@ -1,121 +1,154 @@
 {% extends "layout.html" %}
 {% block title %}NFL Toolkit — {{ season }} Dashboard{% endblock %}
 {% block body %}
+{% from "_forecast.html" import logo, pct, signed, cutoff, styles %}
+{{ styles() }}
 <div class="page-head">
   <div>
-    <h1>{{ season }} Model Health &amp; Fantasy Dashboard</h1>
-    <p class="page-sub">
-      Stats season {{ stats_season }} · Projections use 2022–{{ stats_season }} history + {{ season }} role + SOS ·
-      Win model trained on leakage-safe play-by-play ({% if pbp_seasons %}{{ pbp_seasons[0] }}–{{ pbp_seasons[-1] }}{% else %}2022–{{ stats_season }}{% endif %})
-    </p>
+    <h1>{{ season }} NFL prediction dashboard</h1>
+    <p class="page-sub">Game forecasts, playoff results and fantasy projections{% if generated_at %} · Updated {{ generated_at[:10] }} {{ generated_at[11:16] }} UTC{% endif %}</p>
   </div>
-  <div class="toolbar">
-    <a class="btn" href="/predictions">Big Game &amp; Win Odds</a>
-    <a class="btn" href="/ratings">Team Ratings</a>
-    <a class="btn" href="/sos">Schedule (SOS)</a>
-  </div>
+  <nav class="toolbar" aria-label="Dashboard sections">
+    <a class="btn" href="/predictions">Super Bowl &amp; weekly picks</a>
+    <a class="btn" href="#postseason">Playoff backtest</a>
+    <a class="btn" href="#fantasy">Fantasy</a>
+  </nav>
 </div>
 
 {% if big_game and big_game.predicted_winner %}
-<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-color:var(--kpi-accent-border)">
-  <div>
-    <span class="pill" style="margin-right:8px">{{ season }} Big Game Forecast · Wk {{ big_game.as_of_week }}</span>
-    Favorite: <img class="nfl-logo" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'"><b class="win">{{ big_game.predicted_winner.team }} ({{ big_game.predicted_winner.name }})</b>
-    <b>{{ big_game.predicted_winner.win_big_game_pct }}%</b>
-    {% if big_game.projected_matchup %}
-    · Projected Final: <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.projected_matchup.afc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ big_game.projected_matchup.afc_team }}</b> vs <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.projected_matchup.nfc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ big_game.projected_matchup.nfc_team }}</b>
+{% set winner = big_game.predicted_winner %}
+{% set m = big_game.projected_matchup %}
+<section class="card" style="border-color:var(--kpi-accent-border)">
+  <div class="forecast-header">
+    <h2>{{ season }} Big Game Forecast{% if season == 2026 %} · Super Bowl LXI{% endif %}</h2>
+    <span class="pill">{{ cutoff(big_game) }}</span>
+  </div>
+  <div class="forecast-focus">{{ logo(winner.team, '-lg') }}{{ winner.name }} <span class="win">{% if big_game.final %}· Champion{% else %}· {{ winner.win_big_game_pct }}% to win{% endif %}</span></div>
+  {% if m and not big_game.final %}
+  <p class="forecast-meta">Most likely pairing: {{ logo(m.afc_team, '-sm') }}<b>{{ m.afc_team }}</b> vs {{ logo(m.nfc_team, '-sm') }}<b>{{ m.nfc_team }}</b> · {{ m.matchup_pct }}% chance of meeting. If they meet: {{ m.afc_team }} {{ m.afc_win_prob }}%, {{ m.nfc_team }} {{ m.nfc_win_prob }}%{% if m.margin is defined %} · <b>{{ m.favored }} by {{ m.margin }}</b>{% endif %}.</p>
+  {% endif %}
+  <div class="forecast-header forecast-note">
+    <span>{{ big_game.games_played }} finals{% if big_game.last_final %} through {{ big_game.last_final }}{% endif %} · {{ big_game.games_remaining }} regular-season games left · No lines in the bracket</span>
+    <a class="forecast-link" href="/predictions">See the full forecast →</a>
+  </div>
+</section>
+{% endif %}
+{% if season_summary and season_summary.refresh_failed %}
+<p class="notice">The last source refresh failed. Some results or player statistics may be out of date.</p>
+{% elif season_summary and season_summary.coverage and season_summary.coverage.complete is false %}
+<p class="notice">Some finals still lack play-by-play or quarterback statistics. The ratings may lag the standings.</p>
+{% endif %}
+{% if season_summary and season_summary.model_accuracy is not none %}
+<section class="card" id="current">
+  <div class="section-bar"><h2>{{ season }} season replay</h2><a class="forecast-link" href="/predictions#weekly">See game picks →</a></div>
+  <div class="kpi-grid">
+    <div class="kpi blue">
+      <div class="kpi-label">Main picks</div><div class="kpi-val">{{ pct(season_summary.model_accuracy) }}</div>
+      <div class="kpi-sub">{{ season_summary.model_correct }}/{{ season_summary.games_decided }} correct · spread when available</div>
+    </div>
+    {% if season_summary.independent_accuracy is defined and season_summary.independent_accuracy is not none %}
+    <div class="kpi accent">
+      <div class="kpi-label">Independent picks</div><div class="kpi-val">{{ pct(season_summary.independent_accuracy) }}</div>
+      <div class="kpi-sub">{{ season_summary.independent_correct }}/{{ season_summary.games_decided }} correct · no betting lines</div>
+    </div>
     {% endif %}
-    {% if big_game.preseason and big_game.preseason.predicted_winner %}
-    <span class="muted"> · Preseason #1: <img class="nfl-logo-sm" src="/logos/nfl_{{ big_game.preseason.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.preseason.predicted_winner.team }} ({{ big_game.preseason.predicted_winner.win_big_game_pct }}%)</span>
+    {% if season_summary.coverage %}
+    {% set cov = season_summary.coverage %}
+    <div class="kpi">
+      <div class="kpi-label">Play-by-play coverage</div><div class="kpi-val">{{ cov.pbp_games }}/{{ cov.finals }}</div>
+      <div class="kpi-sub">Final games with offensive play data</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Player coverage</div><div class="kpi-val">{{ cov.player_games }}/{{ cov.finals }}</div>
+      <div class="kpi-sub">{{ cov.players }} players in feed · {{ cov.qbs }} QBs with dropbacks</div>
+    </div>
     {% endif %}
   </div>
-  <a class="btn" href="/predictions">Open Full Big Game &amp; Preseason Comparison →</a>
-</div>
+  <p class="forecast-meta">{% if season_summary.favorite_games %}<b>The main pick matched the spread favorite in {{ season_summary.favorite_agreement }}/{{ season_summary.favorite_games }} games with a favorite.</b> {% endif %}{% if big_game and big_game.fit_seasons %}Fit on {{ big_game.n_train }} decisions from {{ big_game.fit_seasons[0] }}–{{ big_game.fit_seasons[-1] }}. {% endif %}Team and passer stats come from earlier weeks. Historical lines are not archived live picks. Ties are excluded.</p>
+</section>
 {% endif %}
 
 {% if backtest and backtest.model_no_spread and backtest.model_with_spread %}
-<div class="kpi-grid">
-  <div class="kpi accent">
-    <div class="kpi-label">Model Accuracy (+ Spread)</div>
-    <div class="kpi-val">{{ (backtest.model_with_spread.accuracy * 100)|round(1) }}%</div>
-    <div class="kpi-sub">Log-loss {{ backtest.model_with_spread.log_loss }} · Brier {{ backtest.model_with_spread.brier }}</div>
-  </div>
-  <div class="kpi blue">
-    <div class="kpi-label">Vegas-Favorite Baseline</div>
-    <div class="kpi-val">{{ (backtest.vegas * 100)|round(1) }}%</div>
-    <div class="kpi-sub">Closing-line favorite benchmark (n={{ backtest.n_test }} games)</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">EPA-Only Model (No Spread)</div>
-    <div class="kpi-val">{{ (backtest.model_no_spread.accuracy * 100)|round(1) }}%</div>
-    <div class="kpi-sub">Pure PBP efficiency + rest · Powers Big Game sims</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi-label">Time-Series CV Mean</div>
-    <div class="kpi-val">{{ (backtest.cv_mean * 100)|round(1) }}%</div>
-    <div class="kpi-sub">Expanding-window seasonal cross-validation</div>
-  </div>
-</div>
-<div class="card">
-  <h2 style="margin-top:0">Win-Probability Model — Honest Evaluation</h2>
-  <p class="muted" style="margin-top:4px">
-    Strict time split: Train {% if backtest.train_seasons %}{{ backtest.train_seasons[0] }}–{{ backtest.train_seasons[-1] }}{% else %}prior seasons{% endif %},
-    Test {% if backtest.test_seasons %}{{ backtest.test_seasons[0] }}–{{ backtest.test_seasons[-1] }}{% else %}latest seasons{% endif %}
-    (n={{ backtest.n_test }} games). Leakage-safe as-of PBP efficiency features.
-  </p>
-  <div class="table-wrap">
-    <table>
-      <tr><th>Model Variant</th><th>Accuracy</th><th>Visual</th><th>Log-loss</th><th>Brier</th></tr>
-      <tr>
-        <td><b>Our model (EPA + rest only)</b></td>
-        <td class="num">{{ backtest.model_no_spread.accuracy }}</td>
-        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.model_no_spread.accuracy*100)|round }}%"></span></div></td>
-        <td class="num">{{ backtest.model_no_spread.log_loss }}</td>
-        <td class="num">{{ backtest.model_no_spread.brier }}</td>
-      </tr>
-      <tr>
-        <td><b>Our model (+ Vegas spread)</b></td>
-        <td class="num"><b>{{ backtest.model_with_spread.accuracy }}</b></td>
-        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.model_with_spread.accuracy*100)|round }}%"></span></div></td>
-        <td class="num">{{ backtest.model_with_spread.log_loss }}</td>
-        <td class="num">{{ backtest.model_with_spread.brier }}</td>
-      </tr>
-      <tr>
-        <td>Vegas-favorite baseline</td>
-        <td class="num">{{ backtest.vegas }}</td>
-        <td><div class="bar" style="width:140px"><span style="width:{{ (backtest.vegas*100)|round }}%; background:#5aa9ff"></span></div></td>
-        <td class="muted">—</td>
-        <td class="muted">—</td>
-      </tr>
-    </table>
-  </div>
-  <p style="margin-top:12px">
-    Time-series CV mean: <b>{{ backtest.cv_mean }}</b>
-    {% for f in backtest.cv_folds %}
-      <span class="pill" style="margin-left:4px">{{ f.test_season }}={{ f.accuracy }}</span>
+{% if backtest.postseason %}
+{% set post = backtest.postseason %}
+<section class="card" id="postseason">
+  <div class="section-bar"><h2>Playoff backtest · {{ post.seasons[0] }}–{{ post.seasons[-1] }} seasons</h2><span class="pill">{{ post.n_test }} games</span></div>
+  <p class="forecast-meta">Each season uses a model fit on earlier seasons. The table grades picks once the teams are known. The cards below also show the title forecast before the playoffs began.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Round</th><th>Independent</th><th>With spread</th><th>Independent Brier</th><th>With-spread Brier</th></tr>
+    {% for row in post.rounds %}
+    <tr>
+      <td>{{ {'WC':'Wild card','DIV':'Divisional','CON':'Conference title','SB':'Super Bowl','POST':'Other playoff'}[row.round] or row.round }}</td>
+      <td>{{ row.model_no_spread.correct }}/{{ row.n_test }}</td><td>{{ row.model_with_spread.correct }}/{{ row.n_test }}</td>
+      <td>{{ row.model_no_spread.brier }}</td><td>{{ row.model_with_spread.brier }}</td>
+    </tr>
     {% endfor %}
-  </p>
-  <p class="muted" style="margin-bottom:0">EPA features alone beat a coin flip (~61%); adding the spread closes the gap to Vegas. Analytical tool, not betting.</p>
-</div>
+    <tr>
+      <td><b>All playoff games</b></td>
+      <td><b>{{ post.model_no_spread.correct }}/{{ post.n_test }} · {{ pct(post.model_no_spread.accuracy) }}</b></td>
+      <td><b>{{ post.model_with_spread.correct }}/{{ post.n_test }} · {{ pct(post.model_with_spread.accuracy) }}</b></td>
+      <td><b>{{ post.model_no_spread.brier }}</b></td><td><b>{{ post.model_with_spread.brier }}</b></td>
+    </tr>
+  </table></div>
+  <p class="forecast-meta">Brier score is the mean squared probability error. Lower is better, even when the number of correct picks is lower.</p>
+  {% if post.super_bowls %}
+  <div class="kpi-grid">
+    {% for final in post.super_bowls %}
+    <div class="kpi">
+      <div class="kpi-label">{{ final.season }} season · {{ final.away }} vs {{ final.home }}</div>
+      <div class="kpi-val">{{ logo(final.pick) }}{{ final.pick }} {{ final.home_pct if final.pick == final.home else (100 - final.home_pct)|round(1) }}%</div>
+      <div class="kpi-sub">Independent pick · Winner {{ final.winner }} <b class="{{ 'win' if final.pick == final.winner else 'loss' }}">{{ 'Hit' if final.pick == final.winner else 'Miss' }}</b></div>
+      {% if final.after_week_18 %}
+      <p class="forecast-note">After Week 18: <b>{{ final.after_week_18.favorite }}</b> led at {{ final.after_week_18.favorite_pct }}%.{% if final.after_week_18.favorite != final.winner %} {{ final.winner }} had {{ final.after_week_18.winner_pct }}%.{% endif %}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="notice">Only {{ post.super_bowls|length }} Super Bowls in this replay. That is too few to estimate a reliable Super Bowl hit rate. The historic seasons also informed model selection.</p>
+  {% endif %}
+</section>
 {% endif %}
 
-<div class="section-bar">
-  <h2>Top {{ season }} Fantasy Projections</h2>
-  <a href="/players">Browse full player board →</a>
-</div>
-<div class="table-wrap">
-  <table>
-    <tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>Proj / G</th><th>Proj Total</th></tr>
+<section class="card" id="evaluation">
+  <div class="section-bar"><h2>All games · fixed training window</h2><a class="forecast-link" href="/api/modelcard">Model data (JSON)</a></div>
+  <p class="forecast-meta">Train {% if backtest.train_seasons %}{{ backtest.train_seasons[0] }}–{{ backtest.train_seasons[-1] }}{% else %}on earlier seasons{% endif %}{% if backtest.n_train %} ({{ backtest.n_train }} decisions){% endif %} · Test {% if backtest.test_seasons %}{{ backtest.test_seasons[0] }}–{{ backtest.test_seasons[-1] }}{% else %}on later seasons{% endif %} ({{ backtest.n_test }} decisions). Same games for both variants, including playoffs.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Method</th><th>Accuracy</th><th>Log loss</th><th>Brier</th><th>Margin error</th><th>80% band coverage</th></tr>
+    {% for metric in [backtest.model_no_spread, backtest.model_with_spread] %}
+    <tr><td>{{ 'Independent · bracket model' if loop.first else 'Spread-assisted' }}</td>
+      <td><b>{{ pct(metric.accuracy) }}</b></td><td>{{ metric.log_loss }}</td><td>{{ metric.brier }}</td>
+      <td>{% if metric.margin_mae is defined %}{{ metric.margin_mae }} pts{% else %}—{% endif %}</td><td>{{ pct(metric.coverage80) }}</td>
+    </tr>
+    {% endfor %}
+    <tr><td>Spread favorite{% if backtest.n_favorites is defined %} ({{ backtest.n_favorites }} games){% endif %}</td><td>{{ pct(backtest.vegas) }}</td><td colspan="4" class="muted">Pick only · no probability estimate</td></tr>
+  </table></div>
+  <p class="forecast-meta">Log loss and Brier reward accurate probabilities. Margin error is the average absolute miss in points. Coverage measures how often the actual margin fell inside the model’s 80% band.</p>
+  {% if backtest.cv_folds %}
+  <p class="forecast-note"><b>Year-by-year check · {{ pct(backtest.cv_mean) }} average accuracy with the spread</b><br>
+    {% for f in backtest.cv_folds %}{{ f.test_season }}: {{ pct(f.accuracy) }}{% if not loop.last %} · {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+  <p class="forecast-meta">The independent model estimates score margin from changing team strength, play efficiency, recent QB performance, home field and rest. The spread-assisted version starts from the published line. <a href="/predictions#method">Research &amp; assumptions</a> · <a href="/ratings">Team ratings</a> · <a href="/sos">Schedule strength</a></p>
+</section>
+{% endif %}
+
+<section class="card" id="fantasy">
+  <div class="section-bar">
+    <h2>Top {{ season }} fantasy projections</h2>
+    <a class="forecast-link" href="/players">Browse full player board →</a>
+  </div>
+  <p class="forecast-meta">Separate from the game model · 2022–{{ stats_season }} player history, role and strength of schedule.</p>
+  <div class="table-wrap"><table>
+    <tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>Proj / G</th><th>Proj total</th></tr>
     {% for p in projections %}
     <tr>
       <td class="muted num">{{ p.rank }}</td>
       <td><a href="/player/{{ p.player_id }}"><b>{{ p.player_display_name }}</b></a></td>
       <td><span class="badge badge-pos-{{ p.position }}">{{ p.position }}</span></td>
-      <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ p.last_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ p.last_team }}</b></td>
-      <td class="num"><b>{{ p.proj_ppg }}</b></td>
-      <td class="num">{{ p.proj_total }}</td>
+      <td class="team-cell">{{ logo(p.last_team, '-sm') }}<b>{{ p.last_team }}</b></td>
+      <td class="num"><b>{{ p.proj_ppg }}</b></td><td class="num">{{ p.proj_total }}</td>
     </tr>
     {% endfor %}
-  </table>
-</div>
+  </table></div>
+</section>
 {% endblock %}

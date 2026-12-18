@@ -1,346 +1,289 @@
 {% extends "layout.html" %}
-{% block title %}Win Predictions &amp; Big Game Forecast {{ season }}{% endblock %}
+{% block title %}{{ season }} NFL win predictions &amp; Super Bowl forecast{% endblock %}
 {% block body %}
+{% from "_forecast.html" import logo, pct, signed, cutoff, styles %}
+{{ styles() }}
 <style>
-  .bg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
-  .bg-tile { background: var(--surface-2); border: 1px solid var(--border-card); border-radius: 8px; padding: 12px 14px; }
-  .bg-tile.champ { border-color: var(--kpi-accent-border); background: var(--kpi-accent-bg); }
-  .bg-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
-  .bg-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--text-strong); }
-  .bg-sub { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
-  .res-strip { display: flex; flex-wrap: wrap; gap: 4px; }
-  .res-chip { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .res-W { background: var(--win-bg); color: var(--win); border: 1px solid var(--win-border); }
-  .res-L { background: var(--loss-bg); color: var(--loss); border: 1px solid var(--loss-border); }
-  .res-T { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
-  .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
-  .chip-btn { display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 12px; text-decoration: none;
-              background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-soft); }
-  .chip-btn.active { background: var(--tab-active-bg); border-color: var(--accent); color: var(--text-strong); font-weight: 700; }
-  .tl-chip { text-decoration: none; padding: 5px 8px; border-radius: 6px; font-size: 11px;
-             border: 1px solid var(--border-card); background: var(--surface-2); color: var(--text-soft); }
-  .tl-chip.active { border-color: var(--accent); background: var(--tab-active-bg); color: var(--text-strong); }
-  .hit { color: var(--win); font-weight: 700; }
-  .miss { color: var(--loss); }
+  .title-board { display:grid; grid-template-columns: 2fr 3fr; gap:14px; margin:14px 0; }
+  .title-board > div { border:1px solid var(--border-strong); background:var(--surface-2); padding:18px; border-radius:10px; min-width:0; }
+  .title-board .front-runner { border-color:var(--kpi-accent-border); background:var(--kpi-accent-bg); }
+  .title-chance { color:var(--win); font-size:38px; font-weight:800; letter-spacing:-.035em; line-height:1.2; }
+  .title-chance small { color:var(--text-soft); font-size:13px; letter-spacing:0; font-weight:500; }
+  .head-to-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:14px; font-size:18px; }
+  .head-to-head .nfl-logo-lg { margin:0; }
+  .conference-leaders { display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:13px; }
+  .conference-leaders div { padding:8px 12px; background:var(--surface-2); border-radius:7px; }
+  .snapshots { display:flex; gap:6px; overflow-x:auto; padding:8px 1px; }
+  .snapshots a { flex:1 0 48px; color:var(--text-soft); text-decoration:none; font-size:11px; border:1px solid var(--border-strong); padding:7px 5px; border-radius:6px; text-align:center; }
+  .snapshots a:hover, .snapshots a[aria-current] { background:var(--tab-active-bg); border-color:var(--accent); }
+  .snapshots b { display:block; margin:3px 0; color:var(--text-strong); }
+  .snapshots .future { display:flex; align-items:center; justify-content:center; }
+  .result { display:inline-block; padding:2px 5px; border-radius:5px; color:var(--text-soft); background:var(--pill-bg); white-space:nowrap; }
+  .result.W { color:var(--win); background:var(--win-bg); } .result.L { color:var(--loss); background:var(--loss-bg); }
+  .teams td { white-space:nowrap; } .teams td:first-child { position:sticky; left:0; background:var(--surface); }
+  .teams details > summary { padding:0; font-size:12px; }
+  .teams .result { display:block; margin:2px 0; }
+  .filter { display:flex; gap:6px; }
+  .filter a[aria-current] { border-color:var(--accent); background:var(--tab-active-bg); }
+  .pick-line { display:block; color:var(--text-soft); font-size:11px; white-space:nowrap; }
+  .weekly td { padding-top:9px; padding-bottom:9px; }
+  .weekly td:nth-child(2), .weekly td:nth-child(3) { white-space:nowrap; }
+  .context-line { line-height:1.55; color:var(--text-soft); font-size:13px; }
+  .context-line b { color:var(--text-strong); }
+  @media(max-width:760px) {
+    .title-board, .conference-leaders { grid-template-columns:1fr; gap:8px; }
+    .title-board > div { padding:13px; }
+    .head-to-head { font-size:16px; }
+    .head-to-head .nfl-logo-lg { width:21px; height:21px; vertical-align:-5px; }
+    .title-chance { font-size:32px; }
+    .title-board .forecast-focus { font-size:19px; }
+  }
+  @media(max-width:620px) {
+    .weekly, .weekly tbody { display:block; }
+    .weekly tr { display:grid; grid-template-columns:1.12fr 1fr auto; gap:7px; padding:12px 0; border-top:1px solid var(--border-strong); }
+    .weekly tr:first-child { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .weekly td { padding:0; border:0; min-width:0; }
+    .weekly td:nth-child(2) { grid-area:1/1/2/3; }
+    .weekly td:first-child { grid-area:1/3; text-align:right; }
+    .weekly td:nth-child(7) { grid-area:2/3; text-align:right; }
+    .weekly td:last-child { text-align:right; }
+    .weekly td .pick-line { white-space:normal; }
+    .weekly td[data-label]::before { content:attr(data-label); display:block; color:var(--text-soft); font-size:11px; }
+  }
 </style>
 
 <div class="page-head">
   <div>
-    <h1>{{ season }} Win Probabilities &amp; Big Game Forecast</h1>
-    <p class="page-sub">
-      Calibrated EPA + rest win probabilities, live 2026 standings &amp; recent game results, and 5,000-sim playoff bracket.
-    </p>
+    <h1>{{ season }} NFL predictions</h1>
+    <p class="page-sub">{% if season == 2026 %}<a href="https://www.nfl.com/news/nfl-unveils-official-lineup-of-super-bowl-lxi-events-across-los-angeles">Super Bowl LXI</a> · February 14, 2027 · SoFi Stadium{% else %}Playoffs &amp; Super Bowl{% endif %}</p>
   </div>
-  <div class="toolbar">
-    <a class="btn" href="#dark-horses">Dark Horses</a>
-    <a class="btn" href="#upset-watch">Upset Watch</a>
-    <a class="btn" href="/ratings">Team EPA Ratings</a>
-    <a class="btn" href="/api/big-game">JSON API</a>
-  </div>
+  <nav class="toolbar" aria-label="Forecast sections">
+    {% if weeks %}<a class="btn" href="#weekly">Weekly picks</a>{% endif %}
+    {% if big_game_teams %}<a class="btn" href="#standings">Team odds</a>{% endif %}
+    {% if upset_watch %}<a class="btn" href="#upset-watch">Upset watch</a>{% endif %}
+    <a class="btn" href="/dashboard#postseason">Playoff backtest</a>
+  </nav>
 </div>
+{% if unknown_snapshot %}<p class="notice">That snapshot is unavailable. Showing the latest forecast.</p>{% endif %}
+{% if replay %}<p class="notice">Historical replay · {{ cutoff(big_game) }}. Later results and upcoming market lines are hidden. <a href="/predictions{% if conf %}?conf={{ conf }}{% endif %}">Return to latest</a></p>{% endif %}
+{% if season_summary and season_summary.refresh_failed %}
+<p class="notice">The last source refresh failed. Some results or player statistics may be out of date.</p>
+{% elif season_summary and season_summary.coverage and season_summary.coverage.complete is false %}
+<p class="notice">Some finals are still missing play-by-play or quarterback stats. Ratings may lag the standings.</p>
+{% endif %}
 
 {% if big_game and big_game.predicted_winner %}
-<div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px">
-    <h2 style="margin:0">{{ season }} Big Game Prediction <span class="pill" style="margin-left:8px">{% if big_game.as_of_week == 0 %}Preseason (Week 0){% else %}Through Week {{ big_game.as_of_week }}{% endif %}</span></h2>
-    {% if big_game_timeline %}
-    <div class="toolbar">
-      <span class="muted" style="font-size:12px">Snapshot week:</span>
-      {% for pt in big_game_timeline %}
-      <a class="chip-btn{% if as_of == pt.as_of_week %} active{% endif %}"
-         href="/predictions?as_of={{ pt.as_of_week }}{% if conf %}&amp;conf={{ conf }}{% endif %}{% if week %}&amp;week={{ week }}{% endif %}"
-         title="{{ pt.label }}: #1 {{ pt.favorite }} ({{ pt.win_pct }}%) · Final {{ pt.afc_team }} vs {{ pt.nfc_team }}">
-        {{ pt.label }}
-      </a>
-      {% endfor %}
+{% set winner = big_game.predicted_winner %}
+{% set m = big_game.projected_matchup %}
+<section class="card" id="forecast">
+  <div class="forecast-header">
+    <h2>Super Bowl {% if big_game.final %}result{% else %}forecast{% endif %}</h2>
+    <span class="pill">{{ cutoff(big_game) }}</span>
+  </div>
+  <p class="forecast-meta">{{ big_game.games_played }} games played{% if big_game.last_final %} · Latest final {{ big_game.last_final }}{% endif %} · {{ big_game.games_remaining }} regular-season games left</p>
+  <div class="title-board">
+    <div class="front-runner">
+      <div class="overline">{% if big_game.final %}Champion{% else %}Title favorite{% endif %}</div>
+      <div class="forecast-focus">{{ logo(winner.team, '-lg') }}{{ winner.name }}</div>
+      {% if big_game.final %}
+      <div class="forecast-focus">{{ big_game.final.away }} {{ big_game.final.away_score }} · {{ big_game.final.home }} {{ big_game.final.home_score }}</div>
+      {% else %}
+      <div class="title-chance">{{ winner.win_big_game_pct }}% <small>to win the title</small></div>
+      <p class="forecast-meta">{{ winner.record }} record · {{ winner.make_big_game_pct }}% to reach the final</p>
+      {% if winner.bye_pct is defined %}<p class="forecast-meta">{{ winner.bye_pct }}% first-round bye · {{ winner.proj_wins }} projected wins</p>{% endif %}
+      {% endif %}
+    </div>
+    {% if m and not big_game.final %}
+    <div>
+      <div class="forecast-header">
+        <span class="overline">{% if m.matchup_pct == 100 %}Confirmed matchup{% else %}Most likely matchup{% endif %}</span>
+        <b>{{ m.matchup_pct }}% chance</b>
+      </div>
+      <div class="head-to-head">
+        <b>{{ logo(m.afc_team, '-lg') }} {{ m.afc_team }} {{ m.afc_win_prob }}%</b>
+        <span class="muted">vs</span>
+        <b>{{ m.nfc_win_prob }}% {{ m.nfc_team }} {{ logo(m.nfc_team, '-lg') }}</b>
+      </div>
+      <div class="split-bar" aria-hidden="true"><span class="split-a" style="width:{{ m.afc_win_prob }}%"></span><span class="split-b" style="width:{{ m.nfc_win_prob }}%"></span></div>
+      <p class="context-line" style="margin-bottom:0">If they meet on a neutral field: <b>{{ m.favored }}{% if m.margin is defined %} by {{ m.margin }} points{% else %} favored{% endif %}</b>.</p>
+      {% if m.afc_points %}
+      <details>
+        <summary>What drives the margin?</summary>
+        <div class="context-line">
+          <b>{{ m.afc_team }} minus {{ m.nfc_team }}, in points</b><br>
+          Opponent-adjusted strength {{ signed(m.afc_points.schedule) }} · Team efficiency {{ signed(m.afc_points.efficiency) }} · QB form {{ signed(m.afc_points.quarterback) }}.<br>
+          Recent passers: {{ m.afc_qb or 'unknown' }} and {{ m.nfc_qb or 'unknown' }}. These are not confirmed starters.<br>
+          Typical 80% error band for the {{ m.afc_team }} margin: <b>{{ signed(m.afc_range80[0]) }} to {{ signed(m.afc_range80[1]) }}</b>. Based on prior-season game errors, not a guarantee.
+        </div>
+      </details>
+      {% endif %}
     </div>
     {% endif %}
   </div>
-  <p class="muted" style="margin-top:6px">
-    Monte Carlo simulation ({{ big_game.n_sims }} runs) from actual {{ season }} results
-    {% if big_game.as_of_week == 0 %}<b>before Week 1 kickoff</b> (2025 PBP only; 0 played, {{ big_game.games_remaining }} remaining){% else %}through <b>Week {{ big_game.as_of_week }}</b> ({{ big_game.games_played }} played, {{ big_game.games_remaining }} remaining){% endif %},
-    using the calibrated win-probability model on as-of EPA ratings (neutral-site symmetrized for the Big Game). Automatically advances each week as new games finish.
-  </p>
-
+  {% if not big_game.final %}
+  <div class="conference-leaders">
+    {% for team in [big_game.afc_favorite, big_game.nfc_favorite] %}
+    {% if team %}<div>{{ logo(team.team) }}<b>{{ team.team }} · {{ team.make_big_game_pct }}%</b> to win the {{ 'AFC' if loop.first else 'NFC' }} <span class="muted">/ {{ team.win_big_game_pct }}% title</span></div>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if big_game_timeline %}
-  <div style="margin:10px 0 4px; display:flex; gap:6px; flex-wrap:wrap">
-    {% for pt in big_game_timeline %}
-    <a href="/predictions?as_of={{ pt.as_of_week }}{% if conf %}&amp;conf={{ conf }}{% endif %}{% if week %}&amp;week={{ week }}{% endif %}"
-       class="tl-chip{% if as_of == pt.as_of_week %} active{% endif %}">
-      <div style="font-weight:700">{{ pt.label }}</div>
-      <div><img class="nfl-logo-sm" src="/logos/nfl_{{ pt.favorite }}.png" alt="" onerror="this.style.display='none'"><b>{{ pt.favorite }}</b> {{ pt.win_pct }}%</div>
+  <p class="forecast-note"><b>Title favorite by snapshot</b> · Select a week to replay the bracket.</p>
+  <nav class="snapshots" aria-label="Forecast snapshots">
+    {% for pt in big_game_timeline|reverse %}
+    <a href="/predictions?as_of={{ pt.as_of_week }}{% if conf %}&amp;conf={{ conf }}{% endif %}{% if all_weeks %}&amp;week={% elif week and week <= pt.as_of_week %}&amp;week={{ week }}{% endif %}#forecast"
+       {% if as_of == pt.as_of_week %}aria-current="true"{% endif %} {% if pt.as_of_week > as_of %}class="future"{% endif %}>
+      {{ pt.label }}{% if pt.as_of_week <= as_of %}<b>{{ logo(pt.favorite, '-sm') }}{{ pt.favorite }}</b>{{ pt.win_pct }}%{% endif %}
     </a>
     {% endfor %}
-  </div>
+  </nav>
   {% endif %}
-  <div class="bg-grid">
-    <div class="bg-tile champ">
-      <div class="bg-label">Predicted {{ season }} Big Game Winner</div>
-      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.predicted_winner.team }} — {{ big_game.predicted_winner.name }}</div>
-      <div class="bg-sub">
-        Record <b>{{ big_game.predicted_winner.record }}</b> ·
-        Win Big Game <b>{{ big_game.predicted_winner.win_big_game_pct }}%</b> ·
-        Reach Final {{ big_game.predicted_winner.make_big_game_pct }}%
-      </div>
+  {% if big_game.top_matchups and not big_game.final %}
+  <details id="matchups">
+    <summary>Compare {{ big_game.top_matchups|length }} possible finals</summary>
+    <div class="table-wrap">
+      <table>
+        <tr><th>AFC</th><th>NFC</th><th>Chance they meet</th><th>Win if they meet</th><th>Projected edge</th></tr>
+        {% for pair in big_game.top_matchups %}
+        <tr>
+          <td class="team-cell">{{ logo(pair.afc_team) }}<b>{{ pair.afc_team }}</b> <span class="muted">{{ pair.afc_record }}</span></td>
+          <td class="team-cell">{{ logo(pair.nfc_team) }}<b>{{ pair.nfc_team }}</b> <span class="muted">{{ pair.nfc_record }}</span></td>
+          <td>{{ pair.matchup_pct }}%</td>
+          <td>{{ pair.afc_team }} {{ pair.afc_win_prob }}% · {{ pair.nfc_team }} {{ pair.nfc_win_prob }}%</td>
+          <td><b>{{ pair.favored }}</b>{% if pair.margin is defined %} by {{ pair.margin }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
     </div>
-    {% if big_game.afc_favorite %}
-    <div class="bg-tile">
-      <div class="bg-label">Projected AFC Finalist</div>
-      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.afc_favorite.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.afc_favorite.team }} — {{ big_game.afc_favorite.name }}</div>
-      <div class="bg-sub">
-        Record <b>{{ big_game.afc_favorite.record }}</b> ·
-        Reach Final <b>{{ big_game.afc_favorite.make_big_game_pct }}%</b> ·
-        Win {{ big_game.afc_favorite.win_big_game_pct }}%
-      </div>
-    </div>
-    {% endif %}
-    {% if big_game.nfc_favorite %}
-    <div class="bg-tile">
-      <div class="bg-label">Projected NFC Finalist</div>
-      <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.nfc_favorite.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.nfc_favorite.team }} — {{ big_game.nfc_favorite.name }}</div>
-      <div class="bg-sub">
-        Record <b>{{ big_game.nfc_favorite.record }}</b> ·
-        Reach Final <b>{{ big_game.nfc_favorite.make_big_game_pct }}%</b> ·
-        Win {{ big_game.nfc_favorite.win_big_game_pct }}%
-      </div>
-    </div>
-    {% endif %}
-    {% if big_game.projected_matchup %}
-    <div class="bg-tile">
-      <div class="bg-label">Most Likely Big Game Matchup</div>
-      <div class="bg-val">
-        <img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.projected_matchup.afc_team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.projected_matchup.afc_team }}
-        vs
-        <img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.projected_matchup.nfc_team }}.png" alt="" onerror="this.style.display='none'" style="margin-left:4px">{{ big_game.projected_matchup.nfc_team }}
-      </div>
-      <div class="bg-sub">
-        {{ big_game.projected_matchup.matchup_pct }}% chance ·
-        Neutral win %: {{ big_game.projected_matchup.afc_team }} {{ big_game.projected_matchup.afc_win_prob }}% /
-        {{ big_game.projected_matchup.nfc_team }} {{ big_game.projected_matchup.nfc_win_prob }}%
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
+  </details>
+  {% endif %}
   {% if big_game.preseason and big_game.preseason.predicted_winner %}
-  <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--border)">
-    <h3 style="font-size:14px; color:var(--heading); margin:0 0 10px">Preseason (Week 0) vs Current (Through Week {{ big_game.as_of_week }})</h3>
-    <div class="bg-grid" style="margin-top:0">
-      <div class="bg-tile">
-        <div class="bg-label">Preseason Favorite (2025 PBP Only)</div>
-        <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.preseason.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.preseason.predicted_winner.team }} · {{ big_game.preseason.predicted_winner.win_big_game_pct }}%</div>
-        <div class="bg-sub">
-          {{ big_game.preseason.predicted_winner.name }} · {{ big_game.preseason.predicted_winner.make_big_game_pct }}% final
-          {% if big_game.preseason.projected_matchup %}
-          · Final: <b>{{ big_game.preseason.projected_matchup.afc_team }} vs {{ big_game.preseason.projected_matchup.nfc_team }}</b>
-          {% endif %}
-        </div>
-      </div>
-      <div class="bg-tile champ">
-        <div class="bg-label">Current Favorite (Week {{ big_game.as_of_week }})</div>
-        <div class="bg-val"><img class="nfl-logo-lg" src="/logos/nfl_{{ big_game.predicted_winner.team }}.png" alt="" onerror="this.style.display='none'">{{ big_game.predicted_winner.team }} · {{ big_game.predicted_winner.win_big_game_pct }}%</div>
-        <div class="bg-sub">
-          {{ big_game.predicted_winner.name }} ({{ big_game.predicted_winner.record }})
-          {% if big_game.projected_matchup %}
-          · Final: <b>{{ big_game.projected_matchup.afc_team }} vs {{ big_game.projected_matchup.nfc_team }}</b>
-          {% endif %}
-        </div>
-      </div>
-      {% if big_game.preseason.biggest_risers %}
-      <div class="bg-tile">
-        <div class="bg-label">Biggest Risers Since Preseason</div>
-        <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px">
-          {% for r in big_game.preseason.biggest_risers %}
-          <span class="res-chip res-W"><img class="nfl-logo-sm" src="/logos/nfl_{{ r.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ r.team }}</b> +{{ r.win_pct_delta }}% ({{ r.preseason_win_pct }}→{{ r.current_win_pct }}%)</span>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
-      {% if big_game.preseason.biggest_fallers %}
-      <div class="bg-tile">
-        <div class="bg-label">Biggest Fallers Since Preseason</div>
-        <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:5px">
-          {% for f in big_game.preseason.biggest_fallers %}
-          <span class="res-chip res-L"><img class="nfl-logo-sm" src="/logos/nfl_{{ f.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ f.team }}</b> {{ f.win_pct_delta }}% ({{ f.preseason_win_pct }}→{{ f.current_win_pct }}%)</span>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
-    </div>
+  <details id="changes">
+    <summary>Title odds since preseason · {{ big_game.preseason.predicted_winner.team }} started at {{ big_game.preseason.predicted_winner.win_big_game_pct }}%</summary>
+    <p class="context-line">Biggest changes in percentage points:
+    {% for group in [big_game.preseason.biggest_risers, big_game.preseason.biggest_fallers] %}
+      {% for t in group %}<span class="result {{ 'W' if t.win_pct_delta > 0 else 'L' }}">{{ t.team }} {{ signed(t.win_pct_delta) }}</span> {% endfor %}
+    {% endfor %}</p>
+  </details>
+  {% endif %}
+  <div class="forecast-header forecast-note">
+    <span>{{ big_game.n_sims }} regular-season draws · All playoff paths · No betting lines</span>
+    <span><a href="#method">Method &amp; sources</a> · <a href="/api/big-game?as_of={{ as_of }}">Snapshot JSON</a></span>
   </div>
-  {% endif %}
+</section>
+{% if not replay and season_summary and season_summary.coverage %}
+{% set cov = season_summary.coverage %}
+<p class="forecast-meta">nflverse · Play-by-play {{ cov.pbp_games }}/{{ cov.finals }} finals · Player stats {{ cov.player_games }}/{{ cov.finals }} · {{ cov.players }} players in the feed · {{ cov.qbs }} QBs with dropbacks{% if big_game.generated_at %} · Built {{ big_game.generated_at[:10] }} {{ big_game.generated_at[11:16] }} UTC{% endif %}</p>
+{% endif %}
+{% endif %}
 
-  {% if big_game.top_matchups %}
-  <h3 style="font-size:14px; color:var(--heading); margin:18px 0 6px">Most Likely {{ season }} Big Game Matchups</h3>
-  <table>
-    <tr><th>AFC Finalist</th><th>NFC Finalist</th><th>Matchup %</th><th>Neutral-Site Win %</th><th>Favored</th></tr>
-    {% for m in big_game.top_matchups %}
-    <tr>
-      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ m.afc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.afc_team }}</b> <span class="muted">({{ m.afc_record }})</span></td>
-      <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ m.nfc_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.nfc_team }}</b> <span class="muted">({{ m.nfc_record }})</span></td>
-      <td><b>{{ m.matchup_pct }}%</b></td>
-      <td>{{ m.afc_team }} {{ m.afc_win_prob }}% — {{ m.nfc_team }} {{ m.nfc_win_prob }}%</td>
-      <td class="win team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ m.favored }}.png" alt="" onerror="this.style.display='none'"><b>{{ m.favored }}</b></td>
-    </tr>
-    {% endfor %}
-  </table>
+{% if weeks or predictions or not big_game %}
+<section class="card" id="weekly">
+  <div class="section-bar">
+    <h2>Weekly picks &amp; results</h2>
+    <form method="get" action="/predictions#weekly" class="toolbar">
+      {% if conf %}<input type="hidden" name="conf" value="{{ conf }}">{% endif %}
+      {% if replay %}<input type="hidden" name="as_of" value="{{ as_of }}">{% endif %}
+      <select name="week" aria-label="Game week">
+        <option value="">All weeks</option>
+        {% for w in weeks %}<option value="{{ w }}" {% if week == w %}selected{% endif %}>Week {{ w }}{% if w == 19 %} · Wild card{% elif w == 20 %} · Divisional{% elif w == 21 %} · Conference{% elif w == 22 %} · Super Bowl{% endif %}</option>{% endfor %}
+      </select>
+      <button type="submit">Show games</button>
+    </form>
+  </div>
+  {% if season_summary and season_summary.model_accuracy is not none %}
+  <p class="context-line"><b>{{ season }} replay · {{ season_summary.model_correct }}/{{ season_summary.games_decided }} correct ({{ pct(season_summary.model_accuracy) }})</b>
+    {% if season_summary.independent_accuracy is defined and season_summary.independent_accuracy is not none %} · Without the spread: {{ season_summary.independent_correct }}/{{ season_summary.games_decided }} ({{ pct(season_summary.independent_accuracy) }}){% endif %}. Ties excluded.</p>
   {% endif %}
-</div>
-
-{% if big_game and big_game.dark_horses %}
-<div class="card" id="dark-horses">
-  <h2 style="margin-top:0">Dark Horse Contenders <span class="pill" style="margin-left:8px">Outside Top 3 Favorites</span></h2>
-  <p class="muted" style="margin-top:4px">
-    Non-favorite teams with strong underlying Net EPA, point differential, or playoff-conditional upside that could crash the {{ season }} Big Game.
-  </p>
+  <p class="forecast-meta">The main pick uses the published spread when available. The independent pick uses only earlier stats, venue and rest. Completed games are reconstructed with historical lines, not archived live picks. Scores are away–home.</p>
+  {% if not predictions %}<p class="notice">No games with usable prior ratings for this selection.</p>{% else %}
   <div class="table-wrap">
-    <table>
+    <table class="weekly">
+      <tr><th>Week</th><th>Away / Home</th><th>Pick</th><th>Independent</th><th>Home spread*</th><th>Net EPA gap*</th><th>Final</th><th>Result</th></tr>
+      {% for g in predictions %}
       <tr>
-        <th>Rank</th><th>Team</th><th>Conf</th><th>Record</th><th>PD</th><th>Net EPA</th>
-        <th>Playoffs</th><th>Big Game</th><th>Win %</th><th>Why Dark Horse</th>
-      </tr>
-      {% for d in big_game.dark_horses %}
-      <tr>
-        <td class="muted num">#{{ d.rank }}</td>
-        <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ d.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ d.team }}</b> <span class="muted">{{ d.name }}</span></td>
-        <td class="muted">{{ d.conference }}</td>
-        <td><b>{{ d.record }}</b></td>
-        <td class="{% if d.point_diff > 0 %}pos-num{% elif d.point_diff < 0 %}neg-num{% else %}num{% endif %}">{{ "+" ~ d.point_diff if d.point_diff > 0 else d.point_diff }}</td>
-        <td class="{% if d.net_epa > 0 %}pos-num{% else %}num{% endif %}"><b>{{ d.net_epa }}</b></td>
-        <td class="num">{{ d.make_playoffs_pct }}%</td>
-        <td class="num"><b>{{ d.make_big_game_pct }}%</b></td>
-        <td class="num"><b>{{ d.win_big_game_pct }}%</b></td>
-        <td class="muted">{{ d.reason }}</td>
+        <td>W{{ g.week }}{% if g.gameday %}<span class="pick-line">{{ g.gameday[5:] }}</span>{% endif %}</td>
+        <td>{{ logo(g.away_team, '-sm') }}<b>{{ g.away_team }}</b> {{ 'vs' if g.neutral else '@' }} {{ logo(g.home_team, '-sm') }}<b>{{ g.home_team }}</b>
+          {% if g.away_qb or g.home_qb %}<span class="pick-line">{{ g.away_qb or '—' }} / {{ g.home_qb or '—' }}</span>{% endif %}</td>
+        <td data-label="Pick">{% if g.home_win_prob is not none %}
+          <b>{{ g.home_team if g.home_win_prob >= 0.5 else g.away_team }} {{ pct(g.home_win_prob if g.home_win_prob >= 0.5 else 1 - g.home_win_prob) }}</b>
+          {% if g.home_margin is defined and g.home_margin is not none %}<span class="pick-line">by {{ g.home_margin|abs }} pts · {{ 'spread' if g.model == 'with_spread' else 'no line' }}</span>{% endif %}
+          {% if g.model == 'fallback_linear' %}<span class="notice">Fallback</span>{% endif %}
+        {% else %}—{% endif %}</td>
+        <td data-label="Independent">{% if g.no_spread_prob is defined and g.no_spread_prob is not none %}{{ g.home_team if g.no_spread_prob >= 0.5 else g.away_team }} {{ pct(g.no_spread_prob if g.no_spread_prob >= 0.5 else 1 - g.no_spread_prob) }}{% else %}—{% endif %}</td>
+        <td data-label="Home spread*">{{ signed(g.spread) }}</td><td data-label="Net EPA gap*">{{ signed(g.epa_diff) }}</td>
+        <td data-label="Final">{% if g.played %}<b>{{ g.away_score }}–{{ g.home_score }}</b>{% else %}<span class="muted">Upcoming</span>{% endif %}</td>
+        <td>{% if g.correct is true %}<span class="result W">Hit</span>{% elif g.correct is false %}<span class="result L">Miss</span>{% elif g.played %}Tie{% else %}—{% endif %}</td>
       </tr>
       {% endfor %}
     </table>
   </div>
-</div>
+  <p class="forecast-meta">* Positive favors the home team. EPA = expected points added per play. Passers are the previous game's dropback leaders, not confirmed starters. Future weeks use the latest available form.</p>
+  {% endif %}
+</section>
 {% endif %}
 
 {% if upset_watch %}
-<div class="card" id="upset-watch">
-  <h2 style="margin-top:0">Upset Watch &amp; Surprise Odds <span class="pill" style="margin-left:8px">Upcoming Games</span></h2>
-  <p class="muted" style="margin-top:4px">
-    How the engine flags surprise candidates: compares our pure EPA+rest model against Vegas spread-implied odds, highlights rest-advantage traps (e.g. off-bye or extra days rest), and flags coin-flip EPA matchups.
-    Turnovers, weather, and mid-game injuries remain unpredictable variance — treat as risk signals, not guarantees.
-  </p>
-  <div class="table-wrap">
-    <table>
-      <tr>
-        <th>Wk</th><th>Matchup</th><th>Market Fav</th><th>Upset Candidate</th>
-        <th>Market Dog %</th><th>EPA Model Dog %</th><th>Model Edge</th><th>Why It's On Watch</th>
-      </tr>
-      {% for u in upset_watch %}
-      <tr>
-        <td class="num">W{{ u.week }}</td>
-        <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.away_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ u.away_team }}</b> @ <img class="nfl-logo-sm" src="/logos/nfl_{{ u.home_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ u.home_team }}</b></td>
-        <td class="muted team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.favorite }}.png" alt="" onerror="this.style.display='none'">{{ u.favorite }} {% if u.spread is not none %}({{ u.spread }}){% endif %}</td>
-        <td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ u.underdog }}.png" alt="" onerror="this.style.display='none'"><b class="win">{{ u.underdog }}</b></td>
-        <td class="num muted">{{ u.dog_mkt_pct }}%</td>
-        <td class="num"><b>{{ u.dog_epa_pct }}%</b></td>
-        <td class="{% if u.edge_pct > 0 %}pos-num{% elif u.edge_pct < 0 %}neg-num{% else %}num{% endif %}">
-          <b>{{ "+" ~ u.edge_pct ~ "%" if u.edge_pct > 0 else u.edge_pct ~ "%" }}</b>
-        </td>
-        <td class="muted">{{ u.reason }}</td>
-      </tr>
-      {% endfor %}
-    </table>
+<section class="card" id="upset-watch">
+  <h2>Upset watch</h2>
+  <p class="forecast-meta">Upcoming underdogs the independent model favors or rates at least five percentage points higher than the market. Market chances use both moneylines with the bookmaker margin removed.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Week</th><th>Game</th><th>Underdog</th><th>Market</th><th>Independent</th><th>Gap</th><th>Signal</th></tr>
+    {% for u in upset_watch %}
+    <tr><td>W{{ u.week }}</td><td class="team-cell">{{ u.away_team }} @ {{ u.home_team }}</td>
+      <td class="team-cell">{{ logo(u.underdog, '-sm') }}<b>{{ u.underdog }}</b></td>
+      <td>{{ u.dog_mkt_pct }}%</td><td>{{ u.dog_epa_pct }}%</td><td class="win">{{ signed(u.edge_pct) }} pp</td><td>{{ u.reason }}</td></tr>
+    {% endfor %}
+  </table></div>
+</section>
+{% endif %}
+
+{% if big_game and big_game.predicted_winner %}
+<section class="card" id="standings">
+  <div class="section-bar">
+    <h2>Road to the title</h2>
+    <nav class="filter" aria-label="Filter standings">
+      {% for c in ['', 'AFC', 'NFC'] %}<a class="btn" {% if conf == c %}aria-current="true"{% endif %} href="/predictions?as_of={{ as_of }}{% if c %}&amp;conf={{ c }}{% endif %}{% if week %}&amp;week={{ week }}{% elif all_weeks %}&amp;week={% endif %}#standings">{{ c or 'All' }}</a>{% endfor %}
+    </nav>
   </div>
-</div>
+  <p class="forecast-meta">Regular-season records · Strength is the opponent-adjusted rating in points. QB EPA per dropback is shrunk toward zero for small samples. Rounded 0% and 100% are not clinching rulings.</p>
+  <div class="table-wrap"><table class="teams">
+    <tr><th>Team</th><th>Record</th><th>Title</th><th>Reach final</th><th>Bye</th><th>Playoffs</th><th>Strength</th><th>Net EPA</th><th>Recent QB · EPA</th><th>Title vs Pre</th><th>Recent games</th></tr>
+    {% for t in big_game_teams %}
+    <tr>
+      <td class="team-cell" title="{{ t.name }}">{{ logo(t.team) }}<b>{{ t.team }}</b><span class="pick-line">{{ t.conference }} {{ t.division }}</span></td>
+      <td>{{ t.record }} <span class="muted">{{ t.streak }}</span><span class="pick-line">PD {{ signed(t.point_diff) }}</span></td>
+      <td><b class="win">{{ t.win_big_game_pct }}%</b><div class="bar"><span style="width:{{ t.win_big_game_pct }}%"></span></div></td>
+      <td>{{ t.make_big_game_pct }}%</td><td>{% if t.bye_pct is defined %}{{ t.bye_pct }}%{% else %}—{% endif %}</td><td>{{ t.make_playoffs_pct }}%</td>
+      <td>{{ signed(t.strength) }}</td><td>{{ signed(t.net_epa) }}</td>
+      <td>{{ t.qb_name or '—' }}{% if t.qb_name %}<span class="pick-line">{{ signed(t.qb_epa) }} EPA · {{ signed(t.qb_cpoe) }} CPOE</span>{% endif %}</td>
+      <td>{% if t.win_pct_delta is defined and t.win_pct_delta is not none %}{{ signed(t.win_pct_delta) }} pp<span class="pick-line">Pre {{ t.preseason_win_pct }}%</span>{% else %}—{% endif %}</td>
+      <td>{% if t.recent_games %}<details><summary>Last {{ t.recent_games|length }}</summary>{% for rg in t.recent_games|reverse %}<span class="result {{ rg.result }}">W{{ rg.week }} {{ rg.result }} {{ rg.team_score }}-{{ rg.opp_score }} {{ rg.home_away }} {{ rg.opponent }}</span>{% endfor %}</details>{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  <p class="forecast-meta">PD = point differential · CPOE = completion percentage over expectation · pp = percentage points. <a href="/ratings?season={{ season }}&amp;week={{ as_of + 1 }}">Team efficiency at this cutoff</a></p>
+</section>
+{% if big_game.dark_horses %}
+<section class="card" id="dark-horses">
+  <h2>Dark horses</h2>
+  <p class="forecast-meta">Outside the top three title favorites, with at least a 25% playoff chance and either strong efficiency or title odds of at least 1%.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Title rank</th><th>Team</th><th>Record</th><th>Playoffs</th><th>Reach final</th><th>Title</th><th>Outlook</th></tr>
+    {% for d in big_game.dark_horses %}
+    <tr><td>#{{ d.rank }}</td><td class="team-cell">{{ logo(d.team) }}<b>{{ d.team }}</b> {{ d.name }}</td><td>{{ d.record }}</td><td>{{ d.make_playoffs_pct }}%</td><td>{{ d.make_big_game_pct }}%</td><td><b>{{ d.win_big_game_pct }}%</b></td><td>{{ d.reason }}</td></tr>
+    {% endfor %}
+  </table></div>
+</section>
 {% endif %}
-
-<h2>Team Standings, Latest Game Results &amp; Big Game Odds</h2>
-<div class="filter-bar">
-  <span class="muted">Conference:</span>
-  <a class="chip-btn{% if not conf %} active{% endif %}" href="/predictions{% if week %}?week={{ week }}{% endif %}">All (32)</a>
-  <a class="chip-btn{% if conf == 'AFC' %} active{% endif %}" href="/predictions?conf=AFC{% if week %}&amp;week={{ week }}{% endif %}">AFC</a>
-  <a class="chip-btn{% if conf == 'NFC' %} active{% endif %}" href="/predictions?conf=NFC{% if week %}&amp;week={{ week }}{% endif %}">NFC</a>
-</div>
-<table>
-  <tr>
-    <th>Team</th><th>Conf</th><th>Record</th><th>PD</th><th>Net EPA</th>
-    <th>Latest Game Results (So Far)</th>
-    <th>Playoffs</th><th>Big Game</th><th>Preseason</th><th>Shift</th><th>Win Big Game</th>
-  </tr>
-  {% for t in big_game_teams %}
-  <tr>
-    <td class="team-cell"><img class="nfl-logo" src="/logos/nfl_{{ t.team }}.png" alt="" onerror="this.style.display='none'"><b>{{ t.team }}</b> <span class="muted">{{ t.name }}</span></td>
-    <td class="muted">{{ t.conference }} {{ t.division }}</td>
-    <td><b>{{ t.record }}</b> <span class="muted">{{ t.streak }}</span></td>
-    <td>{{ "+" ~ t.point_diff if t.point_diff > 0 else t.point_diff }}</td>
-    <td>{{ t.net_epa }}</td>
-    <td>
-      <div class="res-strip">
-        {% for rg in t.recent_games %}
-        <span class="res-chip res-{{ rg.result }}" title="Week {{ rg.week }} ({{ rg.gameday or '' }})">
-          W{{ rg.week }} {{ rg.result }} {{ rg.team_score }}-{{ rg.opp_score }} {{ rg.home_away }} {{ rg.opponent }}
-        </span>
-        {% endfor %}
-      </div>
-    </td>
-    <td class="num">{{ t.make_playoffs_pct }}%</td>
-    <td class="num">{{ t.make_big_game_pct }}%</td>
-    <td class="num muted">{% if t.preseason_win_pct is not none %}{{ t.preseason_win_pct }}%{% else %}—{% endif %}</td>
-    <td class="{% if t.win_pct_delta is not none and t.win_pct_delta > 0 %}pos-num{% elif t.win_pct_delta is not none and t.win_pct_delta < 0 %}neg-num{% else %}muted num{% endif %}">
-      {% if t.win_pct_delta is not none %}{{ "+" ~ t.win_pct_delta ~ "%" if t.win_pct_delta > 0 else t.win_pct_delta ~ "%" }}{% else %}—{% endif %}
-    </td>
-    <td>
-      <div class="bar" style="width:90px"><span style="width:{{ t.win_big_game_pct }}%"></span></div>
-      <b>{{ t.win_big_game_pct }}%</b>
-    </td>
-  </tr>
-  {% endfor %}
-</table>
+<section class="card" id="method">
+  <div class="section-bar"><h2>How to read these probabilities</h2><a class="forecast-link" href="/dashboard#postseason">Historical performance →</a></div>
+  <div class="context-line">
+    <p><b>Title chance</b> includes qualifying, seeding and surviving every round. <b>Win if they meet</b> assumes those two teams have already made the Super Bowl. The final has no home-field bonus.</p>
+    <p>{% if big_game.fit_seasons %}The model fit uses {{ big_game.n_train }} decisions from {{ big_game.fit_seasons[0] }}–{{ big_game.fit_seasons[-1] }}. {% endif %}Each week updates opponent-adjusted strength from score margins, offensive and defensive EPA, success rates and previous passers’ stats. Small samples carry less weight. It does not know future injuries or lineup changes.</p>
+    <p>Each draw holds ratings fixed and simulates remaining regular-season winners at equal rest. Actual ties count half. <a href="https://www.nfl.com/standings/tie-breaking-procedures">NFL tiebreaks</a> run through strength of schedule, then unresolved ties are drawn at random. Each seeded bracket includes the bye, extra rest, reseeding, and all remaining playoff outcomes.</p>
+    <p>The score filter adapts <a href="https://doi.org/10.1080/01621459.1998.10474084">Glickman &amp; Stern (1998)</a>. Player efficiency draws on <a href="https://doi.org/10.1515/jqas-2018-0010">Yurko et al. (2019)</a>, not a full WAR estimate. Moneyline normalization follows <a href="https://doi.org/10.1214/18-AOAS1165">Lopez et al. (2018)</a>. <a href="https://github.com/nflverse/nflverse-data/releases">nflverse data</a> · Analysis only, not a betting system.</p>
+  </div>
+</section>
 {% endif %}
-
-<h2>Weekly Game Predictions &amp; Results</h2>
-<form method="get" style="margin:12px 0">
-  {% if conf %}<input type="hidden" name="conf" value="{{ conf }}" />{% endif %}
-  <select name="week">
-    <option value="">All weeks</option>
-    {% for w in weeks %}<option value="{{ w }}" {% if week==w %}selected{% endif %}>Week {{ w }}</option>{% endfor %}
-  </select>
-  <button type="submit">Go</button>
-  {% if season_summary and season_summary.model_accuracy is not none %}
-  <span class="pill" style="margin-left:10px">
-    {{ season }} played: {{ season_summary.games_played }} · Model pick accuracy:
-    <b>{{ (season_summary.model_accuracy * 100)|round(1) }}%</b>
-    ({{ season_summary.model_correct }}/{{ season_summary.games_decided }})
-  </span>
-  {% endif %}
-</form>
-<p class="muted">Home win probability from the calibrated model, using as-of-week team
-efficiency. <code>with_spread</code> rows also use the published Vegas line (more accurate,
-but largely tracks it); <code>no_spread</code> rows are EPA and rest only. Analytical
-only — not a betting system.</p>
-{% if not predictions %}<p class="notice"><b>No data:</b> no computable weeks. Before the
-season starts only week 1 is available — later weeks need in-season play-by-play.</p>{% endif %}
-<table>
-  <tr><th>Week</th><th>Home</th><th>Away</th><th>Score</th><th>Home win %</th><th>EPA diff</th><th>Spread</th><th>Pick</th><th>Model</th></tr>
-  {% for g in predictions %}
-  <tr>
-    <td>{{ g.week }}</td><td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ g.home_team }}.png" alt="" onerror="this.style.display='none'"><b>{{ g.home_team }}</b></td><td class="team-cell"><img class="nfl-logo-sm" src="/logos/nfl_{{ g.away_team }}.png" alt="" onerror="this.style.display='none'">{{ g.away_team }}</td>
-    <td>
-      {% if g.played and g.home_score is not none and g.away_score is not none %}
-      <b>{{ g.home_score }}–{{ g.away_score }}</b>
-      {% else %}<span class="muted">Upcoming</span>{% endif %}
-    </td>
-    <td>
-      {% if g.home_win_prob is not none %}
-      <div class="bar" style="width:120px"><span style="width:{{ (g.home_win_prob*100)|round }}%"></span></div>
-      {{ (g.home_win_prob*100)|round(1) }}%
-      {% else %}—{% endif %}
-    </td>
-    <td>{{ g.epa_diff }}</td>
-    <td>{{ g.spread if g.spread is not none else "—" }}</td>
-    <td>
-      {% if g.correct is true %}<span class="hit">Hit</span>
-      {% elif g.correct is false %}<span class="miss">Miss</span>
-      {% else %}<span class="muted">—</span>{% endif %}
-    </td>
-    <td class="muted">{{ g.model }}</td>
-  </tr>
-  {% endfor %}
-</table>
 {% endblock %}

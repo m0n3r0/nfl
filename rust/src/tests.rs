@@ -1146,8 +1146,8 @@ async fn analytics_pages_render_from_artifacts() {
     let app = router(cfg(&root));
     let (status, html) = get_body(app.clone(), "/dashboard").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Alpha QB") && html.contains("0.684"));
-    assert!(html.contains("2024=0.695")); // CV fold
+    assert!(html.contains("Alpha QB") && html.contains("68.4%"));
+    assert!(html.contains("2024: 69.5%")); // CV fold
     let (_, html) = get_body(app.clone(), "/players").await;
     assert!(html.contains("Alpha QB") && html.contains("Beta RB"));
     let (_, html) = get_body(app.clone(), "/players?q=beta&pos=RB").await;
@@ -1280,7 +1280,8 @@ async fn predictions_and_dashboard_render_big_game_and_recent_results() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("San Francisco 49ers") && html.contains("23.6%"));
     assert!(html.contains("W13 W 33-23 @ NYG"));
-    assert!(html.contains("23–33") && html.contains("Hit"));
+    // Score follows the displayed order (SF away, NYG home).
+    assert!(html.contains("33–23") && html.contains("Hit"));
 
     // Conference filter shows only AFC teams in the standings table
     let (status, html) = get_body(app.clone(), "/predictions?conf=AFC").await;
@@ -1298,6 +1299,47 @@ async fn predictions_and_dashboard_render_big_game_and_recent_results() {
     assert_eq!(status, StatusCode::OK);
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["predicted_winner"]["team"], "SF");
+}
+
+#[tokio::test]
+async fn prediction_snapshots_scope_games_lines_and_api_together() {
+    let tmp = tempfile_dir();
+    let root = fixture_root(&tmp);
+    web_fixtures(&root);
+    let preds = json!({
+        "season": 2026, "weeks": [1, 2, 3],
+        "season_summary": {"next_week": 3, "model_accuracy": 0.75, "model_correct": 3, "games_decided": 4},
+        "big_game": {"as_of_week": 2},
+        "big_game_by_week": {"0": {"as_of_week": 0}, "1": {"as_of_week": 1}},
+        "predictions": [
+            {"week": 1, "home_team": "BUF", "away_team": "KC", "home_win_prob": 0.55, "played": true},
+            {"week": 2, "home_team": "DET", "away_team": "GB", "home_win_prob": 0.45, "played": true},
+            {"week": 3, "home_team": "SEA", "away_team": "CHI", "home_win_prob": 0.56, "played": false}
+        ],
+        "upset_watch": [{"week":3,"home_team":"SEA","away_team":"CHI","underdog":"CHI", "edge_pct":6.4}]
+    });
+    std::fs::write(root.join("data/web/predictions.json"), preds.to_string()).unwrap();
+    let app = router(cfg(&root));
+    let (status, html) = get_body(app.clone(), "/predictions").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("SEA") && !html.contains("DET") && html.contains("Upset watch"));
+    let (_, html) = get_body(app.clone(), "/predictions?week=").await;
+    assert!(html.contains("nfl_BUF.png") && html.contains("DET") && html.contains("CHI"));
+    let (_, html) = get_body(app.clone(), "/predictions?as_of=1&conf=NFC").await;
+    assert!(html.contains("Historical replay") && html.contains("nfl_BUF.png"));
+    assert!(!html.contains("Upset watch") && !html.contains("CHI") && !html.contains("DET"));
+    assert!(html.contains("name=\"as_of\" value=\"1\""));
+    let (_, html) = get_body(app.clone(), "/predictions?as_of=0").await;
+    assert!(!html.contains("nfl_BUF.png") && !html.contains("CHI"));
+    assert!(!html.contains("id=\"weekly\""));
+    for w in 0..=2 {
+        let uri = format!("/api/big-game?as_of={w}");
+        let (status, body) = get_body(app.clone(), &uri).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["as_of_week"], w);
+    }
+    let (status, _) = get_body(app, "/api/big-game?as_of=18").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

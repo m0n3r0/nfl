@@ -1,6 +1,4 @@
-"""Professional-grade feature engineering from play-by-play.
-
-This is the rigor layer that separates a toy model from a real one:
+"""Pregame features from play-by-play, game results and passer history.
 
 * Team efficiency is computed from play-by-play, not season-total summaries,
   so we can derive situation splits (3rd down, red zone, pass vs run).
@@ -11,7 +9,7 @@ This is the rigor layer that separates a toy model from a real one:
   are fast and fully reproducible.
 
 Outputs:
-  * team_ratings(season, week) -> DataFrame of per-team offensive/defensive
+  * team_ratings_asof(season, week) -> DataFrame of per-team offensive/defensive
     efficiency metrics "as of" that week.
   * build_model_frame(seasons) -> labeled game rows with leakage-safe features
     for the win-probability model.
@@ -20,11 +18,11 @@ Outputs:
 from __future__ import annotations
 
 import warnings
-
-import pandas as pd
 from pathlib import Path
 
-from . import ingest
+import pandas as pd
+
+from . import ingest, strength
 from .config import PBP_SEASONS
 
 PROCESSED = ingest.RAW_DIR.parent / "processed"
@@ -116,56 +114,41 @@ def prior_season(season: int) -> int | None:
 # Defined here (not in model.py) because features.py is the lower layer: model.py
 # imports features, so the canonical column list has to live on this side for both
 # the training frame and the inference frame to use it.
-EPA_FEATURE_COLS = [
-    "home_off_epa_pp", "away_off_epa_pp",
-    "home_def_epa_pp", "away_def_epa_pp",
-    "home_rz_td", "away_rz_td",
-    "home_3d_epa_pp", "away_3d_epa_pp",
-    "home_pass_epa_pp", "away_pass_epa_pp",
-    "home_rush_epa_pp", "away_rush_epa_pp",
-]
-REST_FEATURE_COLS = ["home_rest", "away_rest"]
-FEATURE_COLS = EPA_FEATURE_COLS + REST_FEATURE_COLS
-
-# Only used if the schedule has no rest columns at all. Historical schedules
-# always carry them (mean ~7.4 days, never null), so this is defensive.
-DEFAULT_REST = 0
+FEATURE_COLS = ["home_field", "rest_diff", "strength_diff", "qb_epa_diff",
+                "qb_cpoe_diff", "off_epa_diff", "def_epa_diff", "success_diff"]
+DEFAULT_REST = 7
 
 
 def game_feature_row(rt: pd.DataFrame, home_team: str, away_team: str,
-                     home_rest=DEFAULT_REST, away_rest=DEFAULT_REST) -> dict | None:
-    """Leakage-safe feature row for one game, given as-of ratings `rt`.
-
-    SHARED by `build_model_frame()` (training) and `model.predict_2026()`
-    (inference) so the two can never drift apart. Before issue #18 the inference
-    path ignored this entirely and used a hardcoded `0.5 + 1.2 * epa_diff`, a
-    function of one number that had nothing to do with the 14 features the
-    model was actually fitted on.
-
-    Returns None when either team has no as-of rating, so callers skip the game.
+                     home_rest=DEFAULT_REST, away_rest=DEFAULT_REST,
+                     neutral: bool = False) -> dict | None:
+    """Shared by training, weekly picks and the bracket. On a neutral field
+    every entry changes sign on swapping the teams. Damp early-season rates
+    with 240 plays of zero differential (roughly four games per team).
     """
     if home_team not in rt.index or away_team not in rt.index:
         return None
     h, a = rt.loc[home_team], rt.loc[away_team]
+    hw = h["off_plays"] / (h["off_plays"] + 240)
+    aw = a["off_plays"] / (a["off_plays"] + 240)
+    if pd.isna(home_rest) or pd.isna(away_rest):
+        home_rest = away_rest = DEFAULT_REST
     return {
-        "home_off_epa_pp": h["off_epa_per_play"],
-        "away_off_epa_pp": a["off_epa_per_play"],
-        "home_def_epa_pp": h["def_epa_allowed_per_play"],
-        "away_def_epa_pp": a["def_epa_allowed_per_play"],
-        "home_rz_td": h["off_rz_td_rate"],
-        "away_rz_td": a["off_rz_td_rate"],
-        "home_3d_epa_pp": h["off_3d_epa_per_play"],
-        "away_3d_epa_pp": a["off_3d_epa_per_play"],
-        "home_pass_epa_pp": h["off_pass_epa"] / h["off_plays"],
-        "away_pass_epa_pp": a["off_pass_epa"] / a["off_plays"],
-        "home_rush_epa_pp": h["off_rush_epa"] / h["off_plays"],
-        "away_rush_epa_pp": a["off_rush_epa"] / a["off_plays"],
-        "home_rest": home_rest,
-        "away_rest": away_rest,
+        "home_field": float(not neutral),
+        "rest_diff": float(home_rest) - float(away_rest),
+        "strength_diff": h.get("strength", 0) - a.get("strength", 0),
+        "qb_epa_diff": h.get("qb_epa", 0) - a.get("qb_epa", 0),
+        "qb_cpoe_diff": h.get("qb_cpoe", 0) - a.get("qb_cpoe", 0),
+        "off_epa_diff": hw * h["off_epa_per_play"] - aw * a["off_epa_per_play"],
+        "def_epa_diff": aw * a["def_epa_allowed_per_play"] - hw * h["def_epa_allowed_per_play"],
+        "success_diff": (hw * (h.get("off_success", 0) - h.get("def_success_allowed", 0))
+                         - aw * (a.get("off_success", 0) - a.get("def_success_allowed", 0))),
     }
 
 
 _WARNED_MISSING_SEASONS: set[int] = set()
+# At most one season of plays, shared across consecutive as-of windows.
+_RATINGS_CACHE = {}
 
 
 def _load_pbp_or_empty(season: int) -> pd.DataFrame | None:
@@ -194,7 +177,12 @@ def _load_pbp_or_empty(season: int) -> pd.DataFrame | None:
                 stacklevel=2,
             )
         return None
-    return ingest.load_pbp(season)
+    path = ingest.RAW_DIR / f"play_by_play_{season}.csv"
+    key = (path, path.stat().st_mtime_ns if path.exists() else None)
+    if key not in _RATINGS_CACHE:
+        _RATINGS_CACHE.clear()
+        _RATINGS_CACHE[key] = ingest.load_pbp(season)
+    return _RATINGS_CACHE[key]
 
 
 def _pbp_source_newer(season: int, week: int, cache: Path) -> bool:
@@ -231,6 +219,8 @@ def team_ratings_asof(season: int, week: int, refresh: bool = False) -> pd.DataF
     if week < 1:
         raise ValueError(f"week must be >= 1, got {week}")
 
+    if week == 1 and prior_season(season) is None:
+        return pd.DataFrame()
     cache = PROCESSED / f"team_ratings_{season}_w{week}.csv.gz"
     if cache.exists() and not refresh and not _pbp_source_newer(season, week, cache):
         return pd.read_csv(cache, low_memory=False)
@@ -257,29 +247,39 @@ def team_ratings_asof(season: int, week: int, refresh: bool = False) -> pd.DataF
             # No leakage-free prior exists. Returning empty (rather than reaching
             # forward to STATS_SEASON) means build_model_frame() drops the game.
             return pd.DataFrame()
-        pbp = ingest.load_pbp(prev)
+        pbp = _load_pbp_or_empty(prev)
+        if pbp is None:
+            return pd.DataFrame()
         plays = _offense_plays(pbp)
         ratings = _team_efficiency_from_plays(plays)
     ratings.to_csv(cache, index=False, compression="gzip")
     return ratings
 
 
-# (season, week, refresh) -> ratings DataFrame. build_model_frame() iterates one
-# row per game (1,087 REG+POST games 2022-2025) but there are only ~72 distinct
-# (season, week) pairs, so this collapses 1,087 disk reads into 72. See issue #24.
-_RATINGS_CACHE = {}
+def forecast_ratings(season: int, week: int, refresh: bool = False) -> pd.DataFrame:
+    """Join all predictors at the same cutoff. Never cache a joined table on
+    disk: a schedule or player correction need not coincide with a PBP update.
+    """
+    rt = team_ratings_asof(season, week, refresh=refresh)
+    if rt.empty or season not in PBP_SEASONS:
+        return rt
+    state = strength.asof(season, week)
+    # A Thursday opener should not turn 30 teams into coin flips in the
+    # bracket. Preserve the preseason PBP prior until a team has played.
+    if week > 1 and len(rt) < len(state) and prior_season(season) is not None:
+        prior = team_ratings_asof(season, 1)
+        rt = pd.concat([rt, prior[~prior.team.isin(rt.team)]], ignore_index=True)
+    return rt.merge(state, on="team", validate="one_to_one")
 
 
 def build_model_frame(seasons, refresh: bool = False) -> pd.DataFrame:
     """Labeled game rows with leakage-safe features (home-team perspective).
 
-    For each game we look up each team's ratings *as of that game's week*
-    (weeks 1..week-1). Features: EPA-per-play differential, red-zone TD-rate
-    differential, 3rd-down EPA differential, pass/rush EPA differential.
-    Target: home_win.
+    Each row uses only earlier weeks, including for the NFL's WC/DIV/CON/SB
+    game codes. The signed margin is the regression target; home_win grades it.
     """
     games = ingest.load("games")
-    games = games[games["game_type"].isin(["REG", "POST"])]
+    games = games[games["game_type"].isin(strength.GAME_TYPES)]
     games = games[games["season"].isin(seasons)]
     # Unplayed games (scores not published yet) carry NaN scores, and NaN > NaN
     # is False -- left in, they would be labelled home losses below, and those
@@ -292,33 +292,24 @@ def build_model_frame(seasons, refresh: bool = False) -> pd.DataFrame:
     games = games[games["home_score"] != games["away_score"]]
 
     rows = []
-    for _, g in games.iterrows():
-        season, week = int(g["season"]), int(g["week"])
-        # Memoize: only ~72 distinct (season, week) pairs exist, but the loop
-        # iterates 1,087 games, so this turns 1,087 disk reads into 72. See #24.
-        cache_key = (season, week, refresh)
-        ratings_df = _RATINGS_CACHE.get(cache_key)
-        if ratings_df is None:
-            ratings_df = team_ratings_asof(season, week, refresh=refresh)
-            _RATINGS_CACHE[cache_key] = ratings_df
-        if ratings_df is None or ratings_df.empty:
-            # No leakage-free prior for this game (e.g. 2022 week 1, the first
-            # season we have PBP for). Drop it rather than substitute future data.
+    for _, group in games.groupby(["season", "week"]):
+        season, week = int(group.season.iloc[0]), int(group.week.iloc[0])
+        ratings = forecast_ratings(season, week, refresh=refresh)
+        if ratings.empty:
             continue
-        rt = ratings_df.set_index("team")
-        ht, at = g["home_team"], g["away_team"]
-        feats = game_feature_row(rt, ht, at,
-                                 g.get("home_rest", DEFAULT_REST),
-                                 g.get("away_rest", DEFAULT_REST))
-        if feats is None:
-            continue
-        rows.append({
-            "season": season, "week": week,
-            "home_team": ht, "away_team": at,
-            **feats,
-            "spread": g["spread_line"],
-            "home_win": 1 if g["home_score"] > g["away_score"] else 0,
-        })
+        rt = ratings.set_index("team")
+        for g in group.to_dict("records"):
+            ht, at = g["home_team"], g["away_team"]
+            feats = game_feature_row(rt, ht, at, g.get("home_rest", DEFAULT_REST),
+                                     g.get("away_rest", DEFAULT_REST), strength.neutral_site(g))
+            if feats is None:
+                continue
+            margin = g["home_score"] - g["away_score"]
+            rows.append({
+                "season": season, "week": week, "game_type": g["game_type"],
+                "home_team": ht, "away_team": at, **feats,
+                "spread": g.get("spread_line"), "margin": margin, "home_win": int(margin > 0),
+            })
     return pd.DataFrame(rows)
 
 
@@ -335,7 +326,7 @@ def strategy_breakdown(pbp: pd.DataFrame, team: str) -> dict:
         return {
             "epa_per_play": round(df["epa"].mean(), 3),
             "success_rate": round(df["success"].mean(), 3),
-            "n": int(len(df)),
+            "n": len(df),
         }
     rz = p[p["yardline_100"] <= 20]
     third = p[p["down"] == 3]

@@ -10,7 +10,7 @@
 
 | Doc | Covers | One-line role |
 |---|---|---|
-| [SRC_ENGINE.md](code/SRC_ENGINE.md) | `src/*.py` (16 files) | The Python brain: scoring, projections, win model, live scoring, pins |
+| [SRC_ENGINE.md](code/SRC_ENGINE.md) | `src/*.py` | The Python brain: scoring, projections, [NFL forecasts](NFL_FORECAST.md), live scoring, pins |
 | [YAHOO_LAYER.md](code/YAHOO_LAYER.md) | `yahoo/*.py` (13 files) | The hands: fail-closed CDP reads and exact-ID mutations of Yahoo |
 | [TOOLS.md](code/TOOLS.md) | `cli.py` + `tools/*.py` (23) + `tools/launchd/` (7) | The robots: cron/launchd entry points and manual utilities |
 | [RUST_WEB.md](code/RUST_WEB.md) | `rust/src/*.rs` (8 files) | The face: one axum daemon serving every page from local artifacts |
@@ -60,7 +60,7 @@ flowchart LR
     end
 
     subgraph SRC["🟢 src/ — the brain"]
-        ENGINE["corpus · projections · features ·<br/>model · scoring · analysis"]
+        ENGINE["corpus · projections · features · strength<br/>model · bracket · playoffs · scoring · analysis"]
         LIVESCORE["live_scoring.py<br/>ESPN stats → Yahoo weights"]
         PINS["pins.py<br/>manual start/sit locks"]
         JEV["jev.py<br/>TypeSafe advisory (second opinion)"]

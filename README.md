@@ -160,31 +160,31 @@ position mean, depth-chart role adjustment, strength-of-schedule, and a
 draft-capital prior for rookies. `analysis.py` adds consistency (boom/bust),
 SOS rankings, and the weekly start/sit board.
 
-The win-probability model (`src/model.py`) is a calibrated logistic regression
-on **as-of** play-by-play efficiency features (EPA/play, success rate, red-zone
-and third-down EPA, pass/rush splits, rest). Week *W* uses only weeks 1..W−1;
-week 1 uses the strictly-prior season, and games with no leakage-free prior are
-dropped. Full detail: [SRC_ENGINE.md](docs/code/SRC_ENGINE.md).
+The [NFL forecast](docs/NFL_FORECAST.md) estimates scoring margin and win
+probability from opponent-adjusted team strength, play efficiency, recent QB
+performance, venue and rest. For the **2026 season**, the fit stops at 2025.
+Stats advance week by week, never using the game being predicted. A second
+version starts from the spread, when published. These are historical replays,
+not a record of archived live picks.
 
-Honest results (2022–2026 PBP; train 798 games on 2022–24, test 463 on 2025–26,
-re-measured 2026-12-10 through Week 13):
+2026 replay through the first Week 15 final (2026-12-18 JST). Training: 1,121
+decisions in 2022–25, including playoffs. Test: 208 decisions; one tie excluded.
 
-| | Accuracy | Log-loss | Brier |
-|---|---|---|---|
-| Model WITHOUT spread | **60.7%** | 0.659 | 0.234 |
-| Model WITH spread | **66.1%** | 0.613 | 0.213 |
-| Vegas-favorite baseline | **66.3%** | — | — |
+| Method | Correct | Accuracy | Log loss | Brier |
+|---|---:|---:|---:|---:|
+| Independent | 133/208 | 63.9% | 0.6147 | 0.2144 |
+| Spread-assisted | 141/208 | 67.8% | 0.6051 | 0.2088 |
+| Spread favorite | 141/208 | 67.8% | — | — |
 
-Time-series CV: 2023 63.2%, 2024 69.1%, 2025 65.7%, 2026 67.2%, **mean 66.3%**.
-The model matches Vegas rather than claiming to beat it — an analytical tool,
-not a betting system. `with_spread` is used when a line is published and largely
-tracks Vegas; `no_spread` is the independent EPA-only opinion (also driving the
-5,000-sim 14-team playoff & neutral-site Big Game forecast in `src/playoffs.py`,
-week-by-week preseason-to-current timeline, and upcoming Upset Watch). The
-scheduled producer (`com.fdnation.predreport`) runs `tools/predictions_report.py --refresh`,
-re-fitting the persisted model and refreshing nflverse schedules/PBP so predictions
-advance automatically each week. Player-projection
-backtest: [PROJECTION_BACKTEST.md](docs/PROJECTION_BACKTEST.md).
+The spread-assisted model matched every favorite in that sample. Only the
+independent model drives the bracket on `/predictions`: 5,000 draws of remaining regular-season
+results, then all reseeded playoff paths and a neutral Super Bowl. The weekly
+table shows both variants. `/dashboard#postseason` compares known playoff
+pairings with title forecasts made *before* the playoffs. Just three Super
+Bowls were available for that seasonal replay. `com.fdnation.predreport` runs
+`tools/predictions_report.py --refresh` to update schedules, play-by-play and
+weekly player stats and regenerate the served artifacts. Fantasy projection
+results are separate: [PROJECTION_BACKTEST.md](docs/PROJECTION_BACKTEST.md).
 
 ## Web UI
 
@@ -199,7 +199,10 @@ Pages: `/league` (home — standings, hover-to-select matchup cards, live scores
 `/team` (operator view + pins), `/league/team/<name>`, `/league/matchup/<team>`
 (side-by-side player detail; opponent fixed by the schedule, `?week=N` for past
 weeks), `/cron`, `/dashboard`, `/players`, `/predictions`, `/ratings`,
-`/strategy`, `/sos`, `/live-points`, `/ws`, `/api/*`.
+`/strategy`, `/sos`, `/live-points`, `/ws`, `/api/*`. `/predictions` defaults to
+the next slate; `?week=` shows all weeks. `/predictions?as_of=0` and
+`/api/big-game?as_of=0` select the preseason snapshot; replace `0` with a
+completed or in-progress week for the corresponding replay.
 
 `/` redirects to `/league`; the top menu is League · My Team · Cron. Each team
 page has an on-page "Viewing team" dropdown (not in the menu). Pins (📌) freeze
@@ -252,7 +255,7 @@ consumed by `src/live_scoring.py`. Full weights: `src/config.py`.
 ```bash
 python -m pytest -m "not slow and not cdp" -q   # fast suite (CI)
 python -m pytest tests/ -q                    # full suite
-cd rust && cargo test --lib                   # Rust web daemon (43 tests)
+cd rust && cargo test --lib                   # Rust web daemon
 ```
 
 The hermetic Python suite covers scoring, projections, the model, Yahoo read

@@ -1,128 +1,121 @@
-"""Professional win-probability model with honest evaluation.
+"""Pregame NFL margins and win probabilities, evaluated in season order.
 
-Uses leakage-safe team-efficiency features from src.features (as-of-game PBP
-ratings), trains a calibrated logistic-regression baseline, and evaluates with:
-  * a strict time-based train/test split (never leak future games),
-  * time-series cross-validation for stability,
-  * probability calibration (Platt),
-  * explicit reporting of accuracy + log-loss BOTH with and without the Vegas
-    spread as a feature, benchmarked against the Vegas-favorite baseline.
-
-This is an analytical model, not a betting system. Beating the closing spread
-is genuinely hard; we report results honestly rather than overstating them.
+Coefficients and the margin error distribution are frozen before the forecast
+season. Team and QB inputs, not the fit, advance as each week finishes. Weekly
+picks may use a published spread; simulated brackets never do.
 """
 
 from __future__ import annotations
 
 import re
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.special import ndtr
 
-from . import ingest, features
-from .config import PBP_SEASONS, SCHEDULE_SEASON, STATS_SEASON
+from . import features, ingest, strength
+from .config import PBP_SEASONS, SCHEDULE_SEASON
+
+MODEL_PATH = features.PROCESSED / "win_prob_model.joblib"
+MODEL_VERSION = "state_margin_v1"
+_MODEL_CACHE: dict[str, dict | None] = {}
+_BUNDLE_REQUIRED_KEYS = ("no_spread", "with_spread", "features", "features_with_spread")
 
 
 def _feature_cols():
-    # Canonical list lives in features.py so the training frame and the
-    # inference frame are built from the same definition.
     return list(features.FEATURE_COLS)
 
 
 def build_frame(seasons, refresh: bool = False) -> pd.DataFrame:
     mf = features.build_model_frame(seasons, refresh=refresh)
-    return mf.dropna(subset=_feature_cols() + ["spread", "home_win"])
+    # The independent fit also learns from finals with no published line.
+    return mf.dropna(subset=_feature_cols() + ["margin", "home_win"]) if not mf.empty else mf
 
 
-# Persisted fitted models. Lives under data/processed/ (gitignored, like the
-# rating caches) -- it is a build artifact, not source.
-MODEL_PATH = features.PROCESSED / "win_prob_model.joblib"
+@dataclass
+class MarginModel:
+    """Regularized point differential with a Gaussian game-error model."""
 
-# Fallback only, when the fitted artifact is unavailable. Kept so predict_2026()
-# degrades to the old behaviour instead of raising, but it is NOT the model.
-_LINEAR_FALLBACK_SLOPE = 1.2
-_LINEAR_FALLBACK_CLIP = (0.05, 0.95)
+    coef: np.ndarray
+    sigma: float
+    error80: float
+
+    @classmethod
+    def fit(cls, data: pd.DataFrame, cols: list[str]) -> MarginModel:
+        from sklearn.linear_model import Ridge
+
+        if data.empty:
+            raise ValueError(f"no training rows for {cols}")
+        x = data[cols].to_numpy(dtype=float)
+        y = data["margin"].to_numpy(dtype=float)
+        prior = np.zeros(len(cols))
+        if "spread" in cols:
+            # nflverse: positive spread means the home team is favored. Fit
+            # conservative *corrections* instead of counting home field twice.
+            prior[cols.index("spread")] = 1.0
+            penalty = 4.0
+        else:
+            prior[cols.index("strength_diff")] = 1.0
+            prior[cols.index("home_field")] = 2.0
+            penalty = 1.0
+        # RMS scaling, no centering or intercept. This preserves the exact
+        # neutral-site identity P(A beats B) = 1 - P(B beats A).
+        scale = np.sqrt(np.mean(x**2, axis=0))
+        scale[scale == 0] = 1.0
+        reg = Ridge(alpha=penalty * len(y), fit_intercept=False)
+        reg.fit(x / scale, y - x @ prior)
+        coef = prior + reg.coef_ / scale
+        errors = y - x @ coef
+        return cls(coef, max(1e-6, float(np.sqrt(np.mean(errors**2)))),
+                   float(np.quantile(np.abs(errors), 0.80)))
+
+    def predict(self, x):
+        return np.asarray(x) @ self.coef
+
+    def predict_proba(self, x):
+        p = ndtr(self.predict(x) / self.sigma)
+        return np.column_stack((1 - p, p))
 
 
-def _make_estimator():
-    """Calibrated (Platt) logistic regression on standardized features."""
-    from sklearn.calibration import CalibratedClassifierCV
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import StandardScaler
-
-    base = Pipeline([("scaler", StandardScaler()),
-                     ("lr", LogisticRegression(max_iter=2000))])
-    return CalibratedClassifierCV(base, method="sigmoid", cv=5)
+def _fit(data: pd.DataFrame) -> dict:
+    cols = _feature_cols()
+    lined = data.dropna(subset=["spread"])
+    return {
+        "version": MODEL_VERSION,
+        "no_spread": MarginModel.fit(data, cols),
+        "with_spread": MarginModel.fit(lined, cols + ["spread"]),
+        "features": cols, "features_with_spread": cols + ["spread"],
+        "seasons": sorted(int(s) for s in data.season.unique()),
+        "n_train": len(data), "n_train_with_spread": len(lined),
+    }
 
 
 def train_and_persist(seasons=None, path=MODEL_PATH, refresh: bool = False) -> dict:
-    """Fit both model variants on all completed seasons and save them.
-
-    Trains two estimators over the SAME leakage-safe features:
-      * `no_spread`    -- the 14 EPA/rest features only
-      * `with_spread`  -- those plus the Vegas spread (more accurate, but only
-        usable for games whose spread is already published)
-    Returns the in-memory bundle; it is also written to `path`.
-    """
-    seasons = tuple(seasons) if seasons is not None else tuple(PBP_SEASONS)
+    """Fit both variants. By default **no** target-season labels are used."""
+    import joblib
     import sklearn
-    data = build_frame(seasons, refresh=refresh)
+    if seasons is None:
+        seasons = tuple(s for s in PBP_SEASONS if s < SCHEDULE_SEASON)
+    data = build_frame(tuple(seasons), refresh=refresh)
     if data.empty:
         raise RuntimeError(f"no training rows for seasons {seasons}")
-
-    feat = _feature_cols()
-    y = data["home_win"].values
-
-    est_no = _make_estimator()
-    est_no.fit(data[feat].values, y)
-
-    feat_s = feat + ["spread"]
-    est_yes = _make_estimator()
-    est_yes.fit(data[feat_s].values, y)
-
-    bundle = {
-        "no_spread": est_no,
-        "with_spread": est_yes,
-        "features": feat,
-        "features_with_spread": feat_s,
-        "seasons": list(seasons),
-        "n_train": int(len(data)),
-        # Stamped so load_model() can flag cross-version unpickling (sklearn
-        # only guarantees pickle compat within a version) with a precise
-        # message instead of sklearn's generic InconsistentVersionWarning.
-        "sklearn_version": sklearn.__version__,
-    }
-
-    import joblib
+    bundle = _fit(data)
+    bundle["sklearn_version"] = sklearn.__version__
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(bundle, path)
+    tmp = path.with_suffix(".joblib.part")
+    joblib.dump(bundle, tmp)
+    tmp.replace(path)
     bundle["path"] = str(path)
-    # serve the freshly fitted model from cache too
-    _MODEL_CACHE[str(Path(path).resolve())] = bundle
+    _MODEL_CACHE[str(path.resolve())] = bundle
     return bundle
 
 
-# Deserializing the two calibrated estimators costs ~2s and importing joblib
-# several more, so the bundle is memoized. Without this every web request
-# re-unpickled the model for no reason.
-_MODEL_CACHE: dict[str, dict | None] = {}
-
-# Keys predict_2026() relies on. A bundle missing any of them (e.g. an artifact
-# written by an older schema, or a non-bundle file at MODEL_PATH) is unusable.
-_BUNDLE_REQUIRED_KEYS = ("no_spread", "with_spread", "features", "features_with_spread")
-
-
 def _validate_bundle(bundle: object, path) -> dict | None:
-    """Return the bundle if usable, else None (callers fall back gracefully).
-
-    joblib.load() succeeding is not enough: sklearn only guarantees pickle
-    compatibility within a version, so an artifact from another sklearn can
-    unpickle into something subtly or entirely wrong. Anything unexpected is
-    rejected loudly here rather than crashing predict_2026() with a KeyError.
-    """
+    """Reject wrong-shape bundles and flag sklearn version skew."""
     if not isinstance(bundle, dict) or not all(k in bundle for k in _BUNDLE_REQUIRED_KEYS):
         warnings.warn(f"model artifact {path} is not a valid bundle; "
                       f"falling back to the linear formula", stacklevel=2)
@@ -148,13 +141,7 @@ def _validate_bundle(bundle: object, path) -> dict | None:
 
 
 def _replay_load_warnings(caught, path) -> None:
-    """Re-emit unpickling warnings, collapsing repeated version-skew notices.
-
-    Unpickling the two calibrated estimators emits one InconsistentVersionWarning
-    per nested estimator (~50 identical lines for one artifact). One warning
-    naming the artifact and the version pair is louder than fifty vague ones;
-    every other warning is replayed untouched.
-    """
+    """Re-emit unpickling warnings, collapsing repeated version-skew notices."""
     skewed_from = set()
     for w in caught:
         if w.category.__name__ == "InconsistentVersionWarning":
@@ -178,18 +165,15 @@ def load_model(path=MODEL_PATH):
     key = str(Path(path).resolve())
     if key in _MODEL_CACHE:
         return _MODEL_CACHE[key]
-
     import joblib
     if not Path(path).exists():
-        _MODEL_CACHE[key] = None
         return None
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             raw = joblib.load(path)
-    except Exception:
-        # A half-written or version-incompatible artifact must not brick the CLI;
-        # callers fall back to the linear formula.
+    except Exception as exc:  # noqa: BLE001 - any incompatible pickle must trigger a rebuild
+        warnings.warn(f"model artifact {path} could not be loaded: {exc}", stacklevel=2)
         bundle = None
     else:
         _replay_load_warnings(caught, path)
@@ -198,226 +182,221 @@ def load_model(path=MODEL_PATH):
     return bundle
 
 
+def forecast_bundle(season=SCHEDULE_SEASON, auto_train=True):
+    """Never replay a season with a legacy or in-sample fit, even from disk."""
+    seasons = tuple(s for s in PBP_SEASONS if s < season)
+    bundle = load_model()
+    if (bundle and bundle.get("version") == MODEL_VERSION
+            and bundle.get("features") == _feature_cols()
+            and bundle.get("seasons") == list(seasons)):
+        return bundle
+    if not auto_train or not seasons:
+        return None
+    if season == SCHEDULE_SEASON:
+        return train_and_persist()
+    # A historical replay must not overwrite the current CLI artifact.
+    return _fit(build_frame(seasons))
+
+
 def _metrics(y_true, proba):
-    from sklearn.metrics import log_loss, accuracy_score, brier_score_loss
+    from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
     pred = (proba >= 0.5).astype(int)
     return {
         "accuracy": round(float(accuracy_score(y_true, pred)), 4),
-        "log_loss": round(float(log_loss(y_true, proba)), 4),
+        "correct": int(np.sum(pred == y_true)),
+        "log_loss": round(float(log_loss(y_true, proba, labels=[0, 1])), 4),
         "brier": round(float(brier_score_loss(y_true, proba)), 4),
     }
 
 
+def _replay(train, test):
+    """A single fit and scoring path shared by the holdout and every CV fold."""
+    if train.empty or test.empty or train.season.max() >= test.season.min():
+        raise ValueError("need nonempty training seasons strictly before test seasons")
+    fit = _fit(train)
+    # Compare both variants on exactly the same decisions.
+    out = test.dropna(subset=["spread"]).copy()
+    for name, key in (("no_spread", "features"), ("with_spread", "features_with_spread")):
+        x = out[fit[key]].to_numpy(dtype=float)
+        out[name] = fit[name].predict_proba(x)[:, 1]
+        out[f"{name}_error"] = abs(fit[name].predict(x) - out.margin)
+        out[f"{name}_covered"] = out[f"{name}_error"] <= fit[name].error80
+    return out
+
+
+def _comparison(out):
+    favorites = out[out.spread != 0]
+    vegas = (favorites.spread > 0).eq(favorites.home_win)
+    report = {"n_test": len(out), "n_favorites": len(favorites),
+              "vegas_baseline_accuracy": round(float(vegas.mean()), 4) if len(vegas) else None}
+    for name in ("no_spread", "with_spread"):
+        report[f"model_{name}"] = {
+            **_metrics(out.home_win.to_numpy(), out[name].to_numpy()),
+            "margin_mae": round(float(out[f"{name}_error"].mean()), 2),
+            "coverage80": round(float(out[f"{name}_covered"].mean()), 4),
+        }
+    return report
+
+
 def train_and_evaluate(train_seasons, test_seasons, refresh: bool = False) -> dict:
-    """Train on train_seasons, evaluate on test_seasons (time split)."""
-    data = build_frame(train_seasons + test_seasons, refresh=refresh)
-    train = data[data["season"].isin(train_seasons)]
-    test = data[data["season"].isin(test_seasons)]
-
-    feat = _feature_cols()
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.calibration import CalibratedClassifierCV
-
-    base = Pipeline([("scaler", StandardScaler()), ("lr", LogisticRegression(max_iter=2000))])
-    cal = CalibratedClassifierCV(base, method="sigmoid", cv=5)
-
-    # model WITHOUT spread
-    Xtr, ytr = train[feat].values, train["home_win"].values
-    Xte, yte = test[feat].values, test["home_win"].values
-    cal.fit(Xtr, ytr)
-    p_no = cal.predict_proba(Xte)[:, 1]
-    m_no = _metrics(yte, p_no)
-
-    # model WITH spread
-    feat_s = feat + ["spread"]
-    cal2 = CalibratedClassifierCV(Pipeline([("scaler", StandardScaler()),
-                                             ("lr", LogisticRegression(max_iter=2000))]),
-                                   method="sigmoid", cv=5)
-    cal2.fit(train[feat_s].values, ytr)
-    p_yes = cal2.predict_proba(test[feat_s].values)[:, 1]
-    m_yes = _metrics(yte, p_yes)
-
-    # vegas-favorite baseline (pick home if spread > 0)
-    vegas = round(float((test["spread"] > 0).astype(int).eq(test["home_win"]).mean()), 4)
-
-    return {
-        "n_train": len(train), "n_test": len(test),
-        "model_no_spread": m_no, "model_with_spread": m_yes,
-        "vegas_baseline_accuracy": vegas,
-        "test_seasons": list(test_seasons),
-    }
+    """Strict season holdout; also expose the regular-only comparable subset."""
+    data = build_frame(tuple(train_seasons) + tuple(test_seasons), refresh=refresh)
+    train = data[data.season.isin(train_seasons)]
+    out = _replay(train, data[data.season.isin(test_seasons)])
+    report = {"n_train": len(train), "test_seasons": list(test_seasons), **_comparison(out)}
+    regular = out[out.game_type == "REG"]
+    if not regular.empty:
+        report["regular"] = _comparison(regular)
+    return report
 
 
 def time_series_cv(seasons, refresh: bool = False) -> dict:
-    """Expanding-window CV: each later season is tested on all prior seasons."""
+    """Expanding season windows. Pool out-of-season playoff predictions, not
+    training-game predictions or averages of tiny round percentages.
+    """
     data = build_frame(seasons, refresh=refresh)
-    feat = _feature_cols() + ["spread"]
-    rows = []
-    seasons_sorted = sorted(seasons)
-    for i in range(1, len(seasons_sorted)):
-        tr = data[data["season"].isin(seasons_sorted[:i])]
-        te = data[data["season"].isin([seasons_sorted[i]])]
-        if len(tr) < 50 or len(te) < 50:
+    folds, postseason = [], []
+    for season in sorted(seasons)[1:]:
+        train, test = data[data.season < season], data[data.season == season]
+        if len(train) < 50 or test.empty:
             continue
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
-        clf = Pipeline([("scaler", StandardScaler()), ("lr", LogisticRegression(max_iter=2000))])
-        clf.fit(tr[feat].values, tr["home_win"].values)
-        proba = clf.predict_proba(te[feat].values)[:, 1]
-        from sklearn.metrics import accuracy_score, log_loss
-        acc = float(accuracy_score(te["home_win"].values, (proba >= 0.5).astype(int)))
-        ll = float(log_loss(te["home_win"].values, proba))
-        rows.append({"test_season": seasons_sorted[i], "accuracy": round(acc, 4), "log_loss": round(ll, 4),
-                     "n": len(te)})
-    return {"folds": rows, "mean_accuracy": round(float(np.mean([r["accuracy"] for r in rows])), 4)}
+        out = _replay(train, test)
+        if out.empty:
+            continue
+        score = _comparison(out)
+        folds.append({"test_season": season, "n": len(out), **score["model_with_spread"],
+                      "model_no_spread": score["model_no_spread"],
+                      "vegas_baseline_accuracy": score["vegas_baseline_accuracy"]})
+        postseason.append(out[out.game_type != "REG"])
+    result = {"folds": folds, "mean_accuracy": round(float(np.mean([r["accuracy"] for r in folds])), 4)
+              if folds else None}
+    post = pd.concat(postseason) if postseason else pd.DataFrame()
+    if not post.empty:
+        result["postseason"] = {
+            "seasons": sorted(int(s) for s in post.season.unique()),
+            **_comparison(post),
+            "rounds": [{"round": code, **_comparison(rows)}
+                       for code, rows in post.groupby("game_type", sort=False)],
+            "super_bowls": [{
+                "season": int(g["season"]), "home": g["home_team"], "away": g["away_team"],
+                "home_pct": round(g["no_spread"] * 100, 1),
+                "pick": g["home_team"] if g["no_spread"] >= 0.5 else g["away_team"],
+                "winner": g["home_team"] if g["home_win"] else g["away_team"],
+            } for g in post[post.game_type == "SB"].to_dict("records")],
+        }
+    return result
+
+
+def market_probability(home, away) -> float | None:
+    """Normalize both American moneylines to remove the overround (Lopez et al.)."""
+    if pd.isna(home) or pd.isna(away) or not home or not away:
+        return None
+
+    def implied(odds):
+        return 100 / (100 + odds) if odds > 0 else -odds / (100 - odds)
+
+    h, a = implied(home), implied(away)
+    return h / (h + a)
 
 
 def _linear_fallback(epa_diff: float) -> float:
-    """Old hand-rolled formula. Used ONLY when the fitted artifact is missing.
-
-    It is a function of one number and is not the trained model -- every row it
-    produces is tagged `model="fallback_linear"` so it can never be mistaken
-    for a real prediction.
-    """
-    lo, hi = _LINEAR_FALLBACK_CLIP
-    return float(np.clip(0.5 + _LINEAR_FALLBACK_SLOPE * epa_diff, lo, hi))
+    """Only for explicit offline use without a fitted model."""
+    return float(np.clip(0.5 + 1.2 * epa_diff, 0.05, 0.95))
 
 
-def predict_2026(week: int = None, auto_train: bool = True) -> pd.DataFrame:
-    """2026 win probabilities from the trained, calibrated model.
+def margin_breakdown(est: MarginModel, feats: dict) -> dict:
+    """Neutral no-line matchup attribution, in points for the first team."""
+    parts = {k: float(feats[k] * w) for k, w in zip(_feature_cols(), est.coef)}
+    return {"schedule": round(parts["strength_diff"], 2),
+            "quarterback": round(parts["qb_epa_diff"] + parts["qb_cpoe_diff"], 2),
+            "efficiency": round(parts["off_epa_diff"] + parts["def_epa_diff"] + parts["success_diff"], 2)}
 
-    Each game is scored with ratings **as of that game's own week**, using the
-    same 14 leakage-safe features the model was fitted on (see
-    `features.game_feature_row`). Rows whose spread is already published use the
-    more accurate with-spread variant; the rest use the EPA-only variant. The
-    `model` column records which one produced each row.
 
-    Only week 1 is computable before the season starts: weeks 2+ need in-season
-    2026 play-by-play to build as-of ratings, and `team_ratings_asof()` returns
-    empty rather than reaching forward into the future.
+def predict_2026(week: int | None = None, auto_train: bool = True) -> pd.DataFrame:
+    """Predict the schedule at each game's pre-week cutoff, never in-sample.
+
+    The historical lines are nflverse's latest records, not archived quotes
+    from the date the dashboard was generated. Unlined games use no_spread.
     """
     sched = ingest.load_schedule(season=SCHEDULE_SEASON)
+    if "game_type" in sched:
+        sched = sched[sched.game_type.isin(strength.GAME_TYPES)]
     if week is not None:
         sched = sched[sched["week"] == week]
     if sched.empty:
         return pd.DataFrame()
 
-    bundle = load_model()
-    if bundle is None and auto_train:
-        bundle = train_and_persist()
-
+    bundle = forecast_bundle(auto_train=auto_train)
     rows = []
     skipped_weeks = []
     unrated_games = []
-    # One ratings lookup per week, not per game (issue #24), and each week gets
-    # its own as-of ratings rather than reusing week 1's for the whole season.
-    for wk, group in sched.groupby("week"):
-        wk = int(wk)
-        ratings = features.team_ratings_asof(SCHEDULE_SEASON, wk, refresh=False)
+    for _, group in sched.groupby("week"):
+        wk = int(group.week.iloc[0])
+        ratings = features.forecast_ratings(SCHEDULE_SEASON, wk, refresh=False)
         if ratings is None or ratings.empty:
-            # Before the season starts only week 1 is computable: it uses the
-            # prior season, while later weeks need in-season play-by-play that
-            # does not exist yet. Skip them rather than scoring a week-12 game
-            # on week-1 knowledge, but say so loudly.
             skipped_weeks.append(wk)
             continue
         rt = ratings.set_index("team")
-
-        for _, g in group.iterrows():
+        for g in group.to_dict("records"):
             ht, at = g["home_team"], g["away_team"]
-            feats = features.game_feature_row(
-                rt, ht, at,
-                g.get("home_rest", features.DEFAULT_REST),
-                g.get("away_rest", features.DEFAULT_REST),
-            )
+            neutral = strength.neutral_site(g)
+            feats = features.game_feature_row(rt, ht, at, g.get("home_rest", 7),
+                                              g.get("away_rest", 7), neutral)
             if feats is None:
                 unrated_games.append(f"{at}@{ht}")
                 continue
-
-            epa_diff = ((feats["home_off_epa_pp"] - feats["away_off_epa_pp"])
-                        - (feats["home_def_epa_pp"] - feats["away_def_epa_pp"]))
-            spread = g.get("spread_line")
-
-            if bundle is not None and pd.notna(spread):
-                est, cols, used = bundle["with_spread"], bundle["features_with_spread"], "with_spread"
-                x = dict(feats, spread=float(spread))
-            elif bundle is not None:
-                est, cols, used = bundle["no_spread"], bundle["features"], "no_spread"
-                x = feats
-            else:
-                est, cols, x, used = None, None, None, "fallback_linear"
-
-            if est is not None:
-                prob = float(est.predict_proba(np.array([[x[c] for c in cols]],
-                                                        dtype=float))[:, 1][0])
-            else:
-                prob = _linear_fallback(epa_diff)
-
+            h, a = rt.loc[ht], rt.loc[at]
+            epa_diff = ((h["off_epa_per_play"] - a["off_epa_per_play"])
+                        - (h["def_epa_allowed_per_play"] - a["def_epa_allowed_per_play"]))
+            spread = g.get("spread_line", np.nan)
+            market = market_probability(g.get("home_moneyline"), g.get("away_moneyline"))
             if bundle is not None:
-                epa_est, epa_cols = bundle["no_spread"], bundle["features"]
-                epa_prob = float(epa_est.predict_proba(
-                    np.array([[feats[c] for c in epa_cols]], dtype=float)
-                )[:, 1][0])
+                x = [[feats[c] for c in bundle["features"]]]
+                independent = float(bundle["no_spread"].predict_proba(x)[0, 1])
+                used = "no_spread"
+                if pd.notna(spread):
+                    used = "with_spread"
+                    x[0].append(float(spread))
+                est = bundle[used]
+                prob = float(est.predict_proba(x)[0, 1])
+                margin = round(float(est.predict(x)[0]), 1)
             else:
-                epa_prob = prob
+                used, margin = "fallback_linear", None
+                prob = independent = _linear_fallback(epa_diff)
 
-            hs = g.get("home_score")
-            as_ = g.get("away_score")
-            played = bool(pd.notna(hs) and pd.notna(as_))
-            home_score = int(hs) if played else None
-            away_score = int(as_) if played else None
-            correct = None
-            if home_score is not None and away_score is not None and home_score != away_score:
-                correct = bool((prob >= 0.5) == (home_score > away_score))
+            hs, aws = g.get("home_score", np.nan), g.get("away_score", np.nan)
+            played = bool(pd.notna(hs) and pd.notna(aws))
+            decided = played and hs != aws
             gd = g.get("gameday")
-            gameday = str(gd) if pd.notna(gd) else None
-            rest_diff = round(float(feats.get("home_rest", 7.0)) - float(feats.get("away_rest", 7.0)), 1)
-
             rows.append({
-                "week": wk, "gameday": gameday,
-                "home_team": ht, "away_team": at,
-                "home_win_prob": round(prob, 4),
-                "epa_win_prob": round(epa_prob, 4),
-                "model_edge": round(epa_prob - prob, 4) if pd.notna(spread) else 0.0,
-                "rest_diff": rest_diff,
+                "week": wk, "game_type": g.get("game_type", "REG"), "neutral": neutral,
+                "gameday": str(gd) if pd.notna(gd) else None,
+                "home_team": ht, "away_team": at, "home_qb": h.get("qb_name"), "away_qb": a.get("qb_name"),
+                "home_win_prob": round(prob, 5), "home_margin": margin,
+                "pick": ht if prob >= 0.5 else at,
+                "no_spread_prob": round(independent, 5),
+                "epa_win_prob": round(independent, 5),  # legacy API alias
+                "market_prob": round(market, 5) if market is not None else None,
+                "model_edge": round(independent - prob, 5) if pd.notna(spread) else 0.0,
+                "market_edge": round(independent - market, 5) if market is not None else None,
+                "rest_diff": feats["rest_diff"], "strength_diff": round(float(feats["strength_diff"]), 2),
                 "epa_diff": round(float(epa_diff), 3),
                 "spread": None if pd.isna(spread) else float(spread),
-                "model": used,
-                "played": played,
-                "home_score": home_score,
-                "away_score": away_score,
-                "correct": correct,
+                "model": used, "played": played,
+                "home_score": int(hs) if played else None, "away_score": int(aws) if played else None,
+                "correct": bool((prob >= 0.5) == (hs > aws)) if decided else None,
+                "no_spread_correct": bool((independent >= 0.5) == (hs > aws)) if decided else None,
             })
 
     if skipped_weeks and not rows:
-        raise RuntimeError(
-            f"No leakage-free team ratings for {SCHEDULE_SEASON} week(s) "
-            f"{sorted(skipped_weeks)}. Week 1 uses the prior season "
-            f"({features.prior_season(SCHEDULE_SEASON)}); later weeks need in-season "
-            f"{SCHEDULE_SEASON} play-by-play, which does not exist yet. "
-            f"PBP_SEASONS={list(PBP_SEASONS)}."
-        )
+        raise RuntimeError(f"No leakage-free team ratings for {SCHEDULE_SEASON} week(s) {sorted(skipped_weeks)}")
     if skipped_weeks:
-        warnings.warn(
-            f"skipped {SCHEDULE_SEASON} week(s) {sorted(skipped_weeks)}: no in-season "
-            f"play-by-play yet, so no as-of ratings. Showing the "
-            f"{len({r['week'] for r in rows})} week(s) that are computable.",
-            stacklevel=2,
-        )
+        warnings.warn(f"skipped {SCHEDULE_SEASON} week(s) {sorted(skipped_weeks)}: no prior PBP", stacklevel=2)
     if unrated_games:
-        warnings.warn(
-            f"{len(unrated_games)} game(s) skipped ({', '.join(unrated_games[:6])}"
-            f"{'...' if len(unrated_games) > 6 else ''}): one or both teams have no "
-            f"in-season {SCHEDULE_SEASON} play-by-play yet. Only teams that have "
-            f"already played are rated; the week becomes computable once every "
-            f"team has played at least one game.",
-            stacklevel=2,
-        )
-
+        warnings.warn(f"{len(unrated_games)} game(s) skipped ({', '.join(unrated_games[:6])}): "
+                      "one or both teams have no prior play-by-play", stacklevel=2)
     out = pd.DataFrame(rows)
     if not out.empty:
-        out = out.sort_values("home_win_prob", ascending=False).reset_index(drop=True)
+        out = out.astype({"home_score": "Int64", "away_score": "Int64"})
+        out = out.sort_values(["played", "week", "gameday"], kind="stable").reset_index(drop=True)
     return out

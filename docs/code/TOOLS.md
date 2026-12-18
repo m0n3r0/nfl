@@ -188,10 +188,12 @@ launchd `com.fdnation.predreport` (daily 06:12 JST + Wed 21:05 after the
 waiver/data refresh). The FD nation method for the prediction engine:
 compute once, serve forever.
 
-- `build_all(out)` — shared corpus + projections computed ONCE, then
+- `build_all(out, refresh=True)` refreshes schedules, play-by-play and weekly
+  player stats. See [NFL forecast](../NFL_FORECAST.md) for replay cutoffs.
+  Shared corpus + projections computed ONCE, then
   sections: dashboard (top-15 + model evaluation), modelcard, players
   (full board + per-player history files), predictions (all computable
-  weeks), ratings (every season × week 1–18 combo), strategy (all teams ×
+  weeks plus playoff snapshots), ratings (including postseason windows), strategy (all teams ×
   all PBP seasons), sos.
 - **Fail-soft per section**: one failure never blocks the others; the
   summary lists errors, exit 1 if any.
@@ -205,7 +207,7 @@ flowchart TD
     CORP --> S1["🟢 dashboard + modelcard<br/>(train_and_evaluate + CV)"]
     CORP --> S2["🟢 players.json + players/&lt;pid&gt;.json"]
     CORP --> S3["🟢 predictions.json"]
-    CORP --> S4["🟢 ratings.json (90 combos)"]
+    CORP --> S4["🟢 ratings.json (as-of windows)"]
     CORP --> S5["🟢 strategy.json (32 teams × seasons)"]
     CORP --> S6["🟢 sos.json"]
     S1 & S2 & S3 & S4 & S5 & S6 --> OK["🟡 data/web/*.json (atomic)"]
