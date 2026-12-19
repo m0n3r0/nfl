@@ -106,3 +106,22 @@ def test_naive_now_is_treated_as_utc():
 
     assert sched_mod.current_week(schedule, pd.Timestamp("2026-09-15 12:00")) == 2
     assert sched_mod.locked_teams(schedule, 1, pd.Timestamp("2026-09-12 12:00")) == {"KC", "SF"}
+
+
+def test_lock_times_accepts_a_raw_games_frame():
+    """lock_times used to require an exploded frame; a raw nflverse games
+    frame (home_team/away_team, no 'team' column) is a valid input too."""
+    raw = pd.DataFrame([
+        (1, "2026-09-10", "20:15", "KC", "SF", "2026_01_KC_SF"),
+        (1, "2026-09-13", "13:00", "TB", "CIN", "2026_01_TB_CIN"),
+    ], columns=["week", "gameday", "gametime", "home_team", "away_team", "game_id"])
+
+    times = sched_mod.lock_times(raw, 1)
+
+    assert set(times) == {"KC", "SF", "TB", "CIN"}
+    assert times["KC"] == sched_mod.kickoff_utc("2026-09-10", "20:15")
+
+
+def test_lock_times_rejects_a_frame_with_neither_shape():
+    with pytest.raises(ValueError, match="needs either a 'team' column"):
+        sched_mod.lock_times(pd.DataFrame([{"week": 1, "home_team": "KC"}]), 1)

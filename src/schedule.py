@@ -59,12 +59,49 @@ def current_week(schedule: pd.DataFrame, now: pd.Timestamp | None = None) -> int
     return int(future["week"].min())
 
 
+def _one_row_per_team(schedule: pd.DataFrame) -> pd.DataFrame:
+    """Normalize a schedule frame to one row per (team, game).
+
+    Accepts an exploded frame with a ``team`` column (what
+    corpus.build_schedule_2026 returns and what callers have always passed)
+    or a raw nflverse games frame with home_team/away_team. Anything else
+    raises ValueError instead of failing later inside dict(zip(...)).
+    """
+    if "team" in schedule.columns:
+        missing = {"week", "gameday", "gametime"} - set(schedule.columns)
+        if missing:
+            raise ValueError(f"exploded schedule is missing columns: {sorted(missing)}")
+        return schedule
+    if {"home_team", "away_team", "gameday", "gametime"} <= set(schedule.columns):
+        rows = []
+        for row in schedule.itertuples(index=False):
+            data = row._asdict()
+            for team, opponent, home in (
+                (data["home_team"], data["away_team"], True),
+                (data["away_team"], data["home_team"], False),
+            ):
+                entry = {key: data[key] for key in
+                         ("week", "game_id", "game_type", "gameday", "gametime")
+                         if key in data}
+                entry.update(team=team, opponent=opponent, home=home)
+                rows.append(entry)
+        return pd.DataFrame(rows)
+    raise ValueError(
+        "schedule needs either a 'team' column (one row per team-game) or "
+        "home_team/away_team (nflverse games frame)"
+    )
+
+
 def lock_times(schedule: pd.DataFrame, week: int) -> dict[str, pd.Timestamp]:
     """Return team -> kickoff_utc for every team playing in `week`.
 
-    Teams on bye simply have no entry; missing gametimes never appear.
+    Accepts either an exploded frame (one row per team-game, e.g.
+    corpus.build_schedule_2026) or a raw nflverse games frame with
+    home_team/away_team; both are normalized first. Teams on bye simply have
+    no entry; missing gametimes never appear. Raises ValueError when the
+    frame has neither shape rather than KeyError-ing on a missing 'team'.
     """
-    games = with_kickoffs(schedule)
+    games = with_kickoffs(_one_row_per_team(schedule))
     games = games[(games["week"] == week) & games["kickoff_utc"].notna()]
     return dict(zip(games["team"], games["kickoff_utc"]))
 
