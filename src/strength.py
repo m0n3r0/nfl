@@ -129,5 +129,13 @@ def asof(season: int, week: int) -> pd.DataFrame:
     versions = tuple(p.stat().st_mtime_ns if p.exists() else None for p in paths)
     states = _history(seasons, versions)
     # The last known snapshot is also the projection for unscheduled rounds.
-    last = max(w for s, w in states if s == season)
+    # An empty history (or a season with no rows) must not surface as a bare
+    # ValueError from max(); name the missing season instead.
+    season_weeks = sorted(w for s, w in states if s == season)
+    if not season_weeks:
+        raise KeyError(
+            f"no strength snapshots for season {season}; "
+            f"available seasons: {sorted({s for s, _ in states})}"
+        )
+    last = max(season_weeks)
     return states[season, min(week, last)]

@@ -58,3 +58,10 @@ def test_neutral_equal_margin_has_no_home_adjustment():
     assert strength.snapshots(games, _passers())[2025, 19].strength.eq(0).all()
     games.loc[0, "game_type"] = "REG"
     assert strength.snapshots(games, _passers())[2025, 19].strength.ne(0).all()
+
+
+def test_asof_names_the_missing_season_instead_of_raising_max_value_error(monkeypatch):
+    monkeypatch.setattr(strength, "_history", lambda seasons, versions: {})
+    monkeypatch.setattr(strength.ingest, "RAW_DIR", __import__("pathlib").Path("/nonexistent-raw"))
+    with pytest.raises(KeyError, match=r"no strength snapshots for season 2026"):
+        strength.asof(2026, 1)
