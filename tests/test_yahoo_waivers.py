@@ -20,6 +20,8 @@ class Client:
     def __init__(self):
         self.page = "team"
         self.pending = False
+        self.add_only = False
+        self.wrong_add_name = False
         self.stage_two_submits = 0
         self.confirm_submits = 0
 
@@ -36,7 +38,15 @@ class Client:
 
     def evaluate(self, expression):
         if "yahoo-waiver-pending" in expression:
-            return ["Add: Baker Mayfield Drop: Brian Robinson"] if self.pending else ["No recent transactions"]
+            if not self.pending:
+                return []
+            if self.add_only:
+                return [{"text": "Add: Baker Mayfield", "ids": ["30971"]}]
+            if self.wrong_add_name:
+                return [{"text": "Add: Baker Mayfield Jr. Drop: Brian Robinson",
+                         "ids": ["99999"]}]
+            return [{"text": "Add: Baker Mayfield Drop: Brian Robinson",
+                     "ids": ["30971"]}]
         if "yahoo-waiver-stage-two-submit" in expression:
             assert self.page == "add2"
             self.stage_two_submits += 1
@@ -61,6 +71,35 @@ class Client:
 
 def claim():
     return WaiverClaim("30971", "Baker Mayfield", "34054", "Brian Robinson")
+
+
+def test_pending_requires_exact_player_id_not_substring_name():
+    client = Client()
+    client.wrong_add_name = True
+    operator = YahooWaiverOperator(client, snapshot, timeout=0.01)
+    assert operator._pending(claim()) is False
+    assert client.stage_two_submits == 0
+
+
+def test_pending_matches_on_exact_player_id():
+    client = Client()
+    client.pending = True
+    assert YahooWaiverOperator(client, snapshot, timeout=0.01)._pending(claim()) is True
+
+
+def test_pending_detects_add_only_claim():
+    class AddOnlyPending(Client):
+        def __init__(self):
+            super().__init__()
+            self.add_only = True
+            self.pending = True
+
+    client = AddOnlyPending()
+    receipt = YahooWaiverOperator(client, snapshot, timeout=0.01).prepare(
+        WaiverClaim("30971", "Baker Mayfield")
+    )
+    assert receipt.status == "already_pending"
+    assert client.stage_two_submits == 0
 
 
 def test_prepares_exact_confirmation_without_creating_claim():
@@ -130,7 +169,9 @@ def test_stage_three_poll_tolerates_transient_teardown():
 class AddOnlyClient(Client):
     def evaluate(self, expression):
         if "yahoo-waiver-pending" in expression:
-            return ["Add: Baker Mayfield"] if self.pending else ["No recent transactions"]
+            if not self.pending:
+                return []
+            return [{"text": "Add: Baker Mayfield", "ids": ["30971"]}]
         if "yahoo-waiver-stage" in expression and "two-submit" not in expression:
             if self.page == "add3":
                 return {"path": "/f1/1329011/2/addplayer", "action": "/f1/1329011/2/addplayer",

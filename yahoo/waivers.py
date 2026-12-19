@@ -8,6 +8,7 @@ do, so they are confirmed by an exact-ID roster read-back instead (#105).
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Protocol
@@ -31,6 +32,35 @@ class WaiverClient(Protocol):
 
 
 ACTIVE_ROSTER_SIZE = 15
+
+# Transaction rows read "Add: <player> Drop: <player>"; split on the labels
+# so names are compared whole, never as substrings.
+_TRANSACTION_LABEL = re.compile(r"\b(Add|Drop):\s*")
+
+
+def _normalize_name(name: str) -> str:
+    """Collapse whitespace/case so identity comparison is exact and stable."""
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _parse_transaction_row(text: str) -> tuple[str, str] | None:
+    """Parse 'Add: A Drop: D' (or a lone Add/Drop) into normalized names.
+
+    Returns None when the row carries no Add/Drop label, so an unrecognized
+    row can never be mistaken for the claim's transaction.
+    """
+    parts = _TRANSACTION_LABEL.split(str(text))
+    if len(parts) < 3:
+        return None
+    found: dict[str, str] = {}
+    for index in range(1, len(parts) - 1, 2):
+        label = parts[index].casefold()
+        name = _normalize_name(parts[index + 1])
+        if label in {"add", "drop"} and name:
+            found[label] = name
+    if not found:
+        return None
+    return found.get("add", ""), found.get("drop", "")
 
 
 @dataclass(frozen=True)
@@ -74,16 +104,51 @@ class YahooWaiverOperator:
         query = urlencode({"transactionsfilter": "waiver"})
         self.client.navigate(f"{BASE}{TRANSACTIONS_PATH}?{query}", lambda url: urlparse(url).path == TRANSACTIONS_PATH, self.timeout)
         rows = self.client.evaluate(
-            "/* yahoo-waiver-pending */ [...document.querySelectorAll('tr')].map(row => (row.innerText || '').trim()).filter(Boolean)"
-        )
+                    "/* yahoo-waiver-pending */ (() => {\n"
+                    "  return [...document.querySelectorAll('tr')]\n"
+                    "    .map(row => {\n"
+                    "      const text = (row.innerText || '').trim();\n"
+                    "      if (!text) return null;\n"
+                    "      const ids = new Set();\n"
+                    "      row.querySelectorAll('[data-ys-playerid],[data-player-id],input[name=\"apid\"],input[name=\"dpid\"]')\n"
+                    "        .forEach(el => {\n"
+                    "          const value = el.value || el.getAttribute('data-ys-playerid')\n"
+                    "            || el.getAttribute('data-player-id') || '';\n"
+                    "          if (value) ids.add(value.trim());\n"
+                    "        });\n"
+                    "      row.querySelectorAll('a[href]').forEach(a => {\n"
+                    "        const match = (a.getAttribute('href') || '').match(/(?:player|pid)[=\\/](\\d{1,12})/i);\n"
+                    "        if (match) ids.add(match[1]);\n"
+                    "      });\n"
+                    "      return {text, ids: [...ids]};\n"
+                    "    })\n"
+                    "    .filter(Boolean);\n"
+                    "})()"
+                )
         if not isinstance(rows, list):
             raise WaiverError("waiver transaction rows are missing")
-        add = claim.add_name.casefold()
-        drop = claim.drop_name.casefold()
-        return any(
-            add in str(row).casefold() and (not drop or drop in str(row).casefold())
-            for row in rows
-        )
+        add = _normalize_name(claim.add_name)
+        drop = _normalize_name(claim.drop_name) if claim.drop_yahoo_id else ""
+        add_id = claim.add_yahoo_id.strip()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            text = str(row.get("text") or "")
+            ids = {str(i) for i in row.get("ids") or []}
+            # Exact identity first: the player Yahoo lists as pending must be
+            # the same player ID, not just a name that happens to contain it
+            # ("Baker Mayfield" vs "Baker Mayfield Jr.").
+            if add_id and add_id in ids:
+                return True
+            # No ID exposed: compare the parsed Add/Drop names exactly, never
+            # as substrings.
+            parsed = _parse_transaction_row(text)
+            if parsed is None:
+                continue
+            row_add, row_drop = parsed
+            if row_add == add and (not drop or row_drop == drop):
+                return True
+        return False
 
     def _on_roster(self, claim: WaiverClaim) -> bool:
         """Immediate-add verification: exact-ID roster read-back.
