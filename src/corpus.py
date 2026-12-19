@@ -140,6 +140,9 @@ def build(preset: str = "ppr") -> dict:
     roles = build_depth_roles()
     players = ingest.load("players")
     return {
+        # Provenance: analysis helpers must not silently ignore a preset that
+        # does not match the scoring baked into these tables (issue #23).
+        "preset": preset,
         "weekly_history": weekly,
         "team_defense": team_def,
         "schedule_2026": schedule,

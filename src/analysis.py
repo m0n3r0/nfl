@@ -14,6 +14,21 @@ import pandas as pd
 from . import corpus as corpus_mod
 
 
+def _check_preset(corpus: dict, preset: str) -> None:
+    """Fail loudly when the corpus was scored with a different preset.
+
+    Scoring is baked into weekly_history at build time, so a preset argument
+    that does not match cannot be honored — previously it was ignored
+    silently (issue #23).
+    """
+    built = corpus.get("preset")
+    if built is not None and built != preset:
+        raise ValueError(
+            f"corpus was built with preset {built!r}, not {preset!r}; "
+            "rebuild the corpus with the requested preset (scoring is baked in)"
+        )
+
+
 def consistency(corpus: dict, preset: str = "ppr", min_games: int = 8) -> pd.DataFrame:
     """Per-player weekly consistency metrics from 2022-2026 history.
 
@@ -27,6 +42,7 @@ def consistency(corpus: dict, preset: str = "ppr", min_games: int = 8) -> pd.Dat
     """
     from .config import SKILL_POSITIONS
 
+    _check_preset(corpus, preset)
     weekly = corpus["weekly_history"]
     weekly = weekly[weekly["position"].isin(SKILL_POSITIONS)]
     rows = []
@@ -73,6 +89,7 @@ def weekly_matchups(corpus: dict, week: int, preset: str = "ppr", top_n: int = 2
 
     from .injuries import INJURY_EXCLUDE_STATUSES
 
+    _check_preset(corpus, preset)
     proj = projections.project_for_week(corpus, week=week)
     board = proj[proj["position"].isin(["QB", "RB", "WR", "TE"])].copy()
     if "on_bye" in board.columns:

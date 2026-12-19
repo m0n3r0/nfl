@@ -52,7 +52,7 @@ def test_projections_sane():
 
 def test_matchups_week1():
     c = _corpus()
-    board = analysis.weekly_matchups(c, week=1, preset="ppr", top_n=10)
+    board = analysis.weekly_matchups(c, week=1, preset=league_preset(), top_n=10)
     assert board.shape[0] == 10
     assert "opponent" in board.columns
     assert (board["proj_week"] > 0).all()
@@ -70,13 +70,13 @@ def test_bye_week_zeroes_and_excludes():
     assert (proj.loc[proj["on_bye"], "proj_week"] == 0.0).all()
     assert (proj.loc[~proj["on_bye"], "proj_week"] > 0.0).any()
 
-    board = analysis.weekly_matchups(c, week=bye_week, preset="ppr", top_n=50)
+    board = analysis.weekly_matchups(c, week=bye_week, preset=league_preset(), top_n=50)
     assert board["last_team"].isin(playing).all()
 
 
 def test_consistency_skill_only():
     c = _corpus()
-    cons = analysis.consistency(c, preset="ppr")
+    cons = analysis.consistency(c, preset=league_preset())
     # punters etc. excluded
     assert not cons["position"].isin(["P", "K", "LS"]).any()
     # CV is finite and positive
@@ -89,3 +89,12 @@ if __name__ == "__main__":
     test_matchups_week1()
     test_consistency_skill_only()
     print("All projection tests passed.")
+
+
+def test_analysis_rejects_a_preset_that_does_not_match_the_corpus():
+    """Issue #23: the preset used to be ignored silently."""
+    c = _corpus()
+    with pytest.raises(ValueError, match="rebuild the corpus"):
+        analysis.consistency(c, preset="ppr")
+    with pytest.raises(ValueError, match="rebuild the corpus"):
+        analysis.weekly_matchups(c, week=1, preset="half-ppr")
