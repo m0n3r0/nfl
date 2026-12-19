@@ -275,3 +275,58 @@ def test_def_points_includes_block_kick_from_drive_log(scoring):
               block_kicks={"A": 1, "B": 0})
     # 1 sack + 1 block kick + PA 13 tier (4) = 7
     assert def_points("A", g, scoring) == 7.0
+
+
+def test_def_blocked_kick_td_credited_and_excluded_from_points_allowed(scoring):
+    """Regression: ESPN spells a blocked-kick return TD 'Blocked Field Goal
+    Touchdown'. The old sets only had the bare 'Blocked Field Goal', so the
+    6-point TD was neither credited to the scoring DEF nor excluded from the
+    opponent's points-allowed tier.
+
+    SF@LAC week 15: LAC's 21 included a 6-point blocked-FG return TD, so SF's
+    allowed should be 15 (14-20 tier, +1) not 21 (21-27 tier, 0) -- SF DEF
+    was 8.00 vs Yahoo 9.00 -- and LAC's DEF was missing the +6 TD.
+    """
+    def game(with_blocked_td: bool):
+        plays = [
+            {"text": "TD", "type": {"text": "Passing Touchdown"},
+             "team": {"abbreviation": "A"}, "awayScore": 7, "homeScore": 0},
+            {"text": "TD", "type": {"text": "Rushing Touchdown"},
+             "team": {"abbreviation": "B"}, "awayScore": 7, "homeScore": 7},
+            {"text": "2PT", "type": {"text": "Two-Point Conversion"},
+             "team": {"abbreviation": "A"}, "awayScore": 9, "homeScore": 7},
+            {"text": "FG", "type": {"text": "Field Goal"},
+             "team": {"abbreviation": "A"}, "awayScore": 12, "homeScore": 7},
+            {"text": "FG", "type": {"text": "Field Goal"},
+             "team": {"abbreviation": "A"}, "awayScore": 15, "homeScore": 7},
+        ]
+        if with_blocked_td:
+            plays.append({
+                "text": "Donte Jackson 54 Yd Return of Blocked Field Goal",
+                "type": {"text": "Blocked Field Goal Touchdown"},
+                "team": {"abbreviation": "A"}, "awayScore": 21, "homeScore": 7,
+            })
+        players = {
+            "a1": {"display": "A1", "team": "A", "cats": {"defensive": {"SACKS": "2"}}},
+            "b1": {"display": "B1", "team": "B", "cats": {"defensive": {"SACKS": "1"}}},
+        }
+        return _game(
+            players=players,
+            team_stats={
+                "A": {"sacksYardsLost": "1-5", "fumblesLost": "0"},
+                "B": {"sacksYardsLost": "2-10", "fumblesLost": "0"},
+            },
+            scores={"A": 21 if with_blocked_td else 15, "B": 7},
+            plays=plays,
+        )
+
+    # The blocked-kick TD is not charged to B's points allowed (21 - 6 = 15).
+    assert defensive_points_allowed("B", game(True)) == 15
+    # B: 1 sack + tier 14-20 (1) = 2. A: 2 sacks + tier 7-13 (4) + blocked TD 6.
+    assert def_points("B", game(True), scoring) == 2.0
+    assert def_points("A", game(True), scoring) == 12.0
+
+    # Control: without the blocked-kick TD, A gets no TD credit and B's
+    # allowed is the raw 15.
+    assert defensive_points_allowed("B", game(False)) == 15
+    assert def_points("A", game(False), scoring) == 6.0

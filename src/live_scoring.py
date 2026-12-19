@@ -243,6 +243,16 @@ _NON_OFFENSE_SCORE_TYPES = {
 }
 
 
+def _type_base(ttype: str) -> str:
+    """ESPN appends ' Touchdown' to blocked-kick returns (e.g. 'Blocked
+    Field Goal Touchdown'); the scoring sets use the base type. Match both so
+    a blocked-kick TD is both excluded from points allowed and credited to the
+    DEF as a TD (regression: SF@LAC LAC 21 included a 6-point blocked-FG
+    return TD, which cost SF the 14-20 tier and denied LAC the TD)."""
+    suffix = " Touchdown"
+    return ttype[: -len(suffix)] if ttype.endswith(suffix) else ttype
+
+
 def defensive_points_allowed(abbr: str, game: dict) -> int:
     """Points charged to a DEF's points-allowed tier (Yahoo's rule).
 
@@ -268,7 +278,9 @@ def defensive_points_allowed(abbr: str, game: dict) -> int:
         prev_away, prev_home = away, home
         ttype = (play.get("type") or {}).get("text", "")
         tm = (play.get("team") or {}).get("abbreviation")
-        if tm == opp and ttype in _NON_OFFENSE_SCORE_TYPES:
+        canonical = _type_base(ttype)
+        if tm == opp and (ttype in _NON_OFFENSE_SCORE_TYPES
+                          or canonical in _NON_OFFENSE_SCORE_TYPES):
             excluded += max(d_away, d_home)
     return max(int(raw - excluded), 0)
 
@@ -337,11 +349,16 @@ def def_points(abbr: str, game: dict, scoring: dict) -> float:
         if play.get("team", {}).get("abbreviation") != abbr:
             continue
         ttype = play.get("type", {}).get("text", "")
-        if ttype in _DEF_TD_TYPES:
+        canonical = _type_base(ttype)
+        # A blocked kick returned for a TD is a defensive TD, not a 2-point
+        # block; ESPN spells the type "Blocked <kick> Touchdown".
+        blocked_td = canonical in _BLOCK_TYPES and ttype != canonical
+        if (ttype in _DEF_TD_TYPES or canonical in _DEF_TD_TYPES
+                or blocked_td):
             pts += d["td"]
         elif ttype == "Safety":
             pts += d["safety"]
-        elif ttype in _BLOCK_TYPES and not blocks:
+        elif (ttype in _BLOCK_TYPES or canonical in _BLOCK_TYPES) and not blocks:
             pts += d["block_kick"]
         elif ttype == "Extra Point Returned":
             pts += d["xp_returned"]
