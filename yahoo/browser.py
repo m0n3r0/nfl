@@ -30,8 +30,26 @@ from urllib.parse import urlparse
 
 CHROME_PATH_ENV = "CHROME_PATH"
 DEFAULT_ENDPOINT = "http://127.0.0.1:9222"
+
+# Chrome only accepts CDP websocket clients whose Origin is allowlisted. Allowing
+# any origin would let a web page open a websocket to the logged-in profile
+# (confused deputy), so allowlist the loopback endpoint itself and nothing else.
+# Clients that send no Origin are unaffected.
+def allowlist_origin(port: int) -> str:
+    """Origins Chrome must allowlist for the CDP port.
+
+    Chrome rejects every websocket to the debugging endpoint when
+    --remote-allow-origins is absent, and requires the listening port in the
+    list even for clients that send no Origin header (verified against Chrome
+    for Testing). A port-specific loopback list still rejects any web page
+    origin, so a page cannot open a websocket to the logged-in profile
+    (the confused-deputy fix for issue #5).
+    """
+    return f"http://127.0.0.1:{port},http://localhost:{port}"
 DEFAULT_PROFILE = str(Path.home() / "edge-draft-profile")
-DEFAULT_URL = "https://football.fantasysports.yahoo.com/f1/1329011/2"
+from .team import TEAM_URL
+
+DEFAULT_URL = TEAM_URL
 LAUNCH_LOG = "logs/chrome-launch.log"
 
 CFT_VERSIONS_URL = (
@@ -135,17 +153,38 @@ def install_chrome_for_testing(dest_dir: str | None = None, urlopen=urllib.reque
     return str(binary)
 
 
+
+def _restrict_permissions(path: Path) -> None:
+    """Make a profile tree private to this user: dirs 700, files 600.
+
+    The mock-keychain cookie store is decryptable with read access, so the
+    tree must not be readable by other local users.
+    """
+    try:
+        for root, _dirs, files in os.walk(path):
+            os.chmod(root, 0o700)
+            for name in files:
+                try:
+                    os.chmod(Path(root, name), 0o600)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def launch(binary: str, profile: str = DEFAULT_PROFILE, url: str = DEFAULT_URL,
            port: int = 9222) -> subprocess.Popen:
     """Launch the browser detached with the standard operator flags."""
-    Path(profile).mkdir(parents=True, exist_ok=True)
+    profile_path = Path(profile)
+    profile_path.mkdir(parents=True, exist_ok=True)
+    _restrict_permissions(profile_path)
     log_path = Path(LAUNCH_LOG)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     args = [
         binary,
         f"--remote-debugging-port={port}",
         "--remote-debugging-address=127.0.0.1",
-        "--remote-allow-origins=*",
+        "--remote-allow-origins=" + allowlist_origin(port),
         "--use-mock-keychain",
         f"--user-data-dir={profile}",
         "--no-first-run",
@@ -193,6 +232,11 @@ def ensure_browser(endpoint: str = DEFAULT_ENDPOINT, profile: str = DEFAULT_PROF
 
 BACKUP_ROOT = str(Path.home() / "edge-profile-backups")
 
+# Written only after a full copy; restore refuses a backup without it so a
+# half-copied tree (killed backup, interrupted copy) can't restore a partial
+# session and silently log the operator out.
+BACKUP_MARKER = ".complete"
+
 # Top-level profile entries that are regenerable caches or runtime locks —
 # copying them wastes space, and stale Singleton* locks break a restore.
 PROFILE_SKIP = {
@@ -224,6 +268,7 @@ def _copy_profile(src: Path, dest: Path) -> None:
                 shutil.copy2(source, target)
         except FileNotFoundError:
             continue
+    _restrict_permissions(dest)
 
 
 def backup_profile(profile: str = DEFAULT_PROFILE, backup_root: str = BACKUP_ROOT,
@@ -251,8 +296,28 @@ def backup_profile(profile: str = DEFAULT_PROFILE, backup_root: str = BACKUP_ROO
             time.sleep(0.5)
         if cdp_alive(endpoint):
             raise BrowserError(f"browser still running with profile {profile}")
-    dest = Path(backup_root) / src.name
-    _copy_profile(src, dest)
+    root = Path(backup_root)
+    root.mkdir(parents=True, exist_ok=True)
+    _restrict_permissions(root)
+    dest = root / src.name
+    # Copy to a staging directory and swap it in only when complete, so a
+    # reader (or a crash) never sees a partial backup at the real path.
+    staging = root / f".{src.name}.staging-{os.getpid()}"
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        _copy_profile(src, staging)
+        (staging / BACKUP_MARKER).write_text(f"profile={src}\n", encoding="utf-8")
+        _restrict_permissions(staging)
+        if dest.exists():
+            old = root / f".{src.name}.old-{os.getpid()}"
+            shutil.rmtree(old, ignore_errors=True)
+            os.replace(dest, old)
+            os.replace(staging, dest)
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            os.replace(staging, dest)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     report = {"status": "backed_up", "src": str(src), "dest": str(dest),
               "stopped_browser": str(stopped)}
     if stopped:
@@ -263,13 +328,17 @@ def backup_profile(profile: str = DEFAULT_PROFILE, backup_root: str = BACKUP_ROO
 
 def restore_profile(profile: str = DEFAULT_PROFILE, backup_root: str = BACKUP_ROOT,
                     backup_name: str | None = None) -> bool:
-    """Restore a profile from a backup; return False when no backup exists.
+    """Restore a profile from a backup; return False when no valid backup exists.
 
-    backup_name defaults to the profile's own directory name; pass it
+    A backup only counts when it carries BACKUP_MARKER (written after a full
+    copy), so a half-copied tree is refused instead of restoring a partial
+    session. backup_name defaults to the profile's own directory name; pass it
     explicitly to restore a backup under a different target name.
     """
     src = Path(backup_root) / (backup_name or Path(profile).name)
-    if not src.is_dir():
+    if not src.is_dir() or not (src / BACKUP_MARKER).is_file():
+        # Missing or incomplete (markerless) backup: refuse rather than
+        # restore a half-copied tree.
         return False
     _copy_profile(src, Path(profile))
     return True

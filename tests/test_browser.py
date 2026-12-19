@@ -298,3 +298,52 @@ def test_copy_profile_skips_transient_files(monkeypatch, tmp_path):
     assert (dest / "Default" / "Network" / "Cookies").exists()
     assert not (dest / "Local State").exists()
     assert not (dest / "RunningChromeVersion").exists()
+
+
+def test_backup_writes_completion_marker_and_restores_it(tmp_path):
+    profile = _fake_profile(tmp_path / "live")
+    backup_root = tmp_path / "backups"
+    browser.backup_profile(profile=str(profile), backup_root=str(backup_root))
+    dest = backup_root / profile.name
+    assert (dest / browser.BACKUP_MARKER).is_file()
+
+    import shutil
+    shutil.rmtree(profile)
+    assert browser.restore_profile(profile=str(profile), backup_root=str(backup_root)) is True
+    assert (profile / "Local State").read_text() == "{}"
+
+
+def test_restore_refuses_markerless_backup(tmp_path):
+    profile = _fake_profile(tmp_path / "live")
+    backup_root = tmp_path / "backups" / profile.name
+    backup_root.mkdir(parents=True)
+    (backup_root / "Local State").write_text("{}")  # partial/legacy, no marker
+    target = tmp_path / "restored"
+    assert browser.restore_profile(profile=str(target), backup_root=str(backup_root.parent)) is False
+    assert not (target / "Local State").exists()
+
+
+def test_launch_uses_port_specific_allowlist_not_wildcard(tmp_path, monkeypatch):
+    captured = {}
+
+    class FakeProc:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    def fake_popen(args, **kwargs):
+        captured["args"] = args
+        return FakeProc()
+
+    monkeypatch.setattr(browser.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(browser, "LAUNCH_LOG", str(tmp_path / "chrome.log"))
+
+    browser.launch("/bin/true", profile=str(tmp_path / "prof"),
+                   url="http://127.0.0.1:9222/", port=9334)
+
+    flags = [a for a in captured["args"] if a.startswith("--remote-allow-origins=")]
+    assert len(flags) == 1
+    assert flags[0] == "--remote-allow-origins=http://127.0.0.1:9334,http://localhost:9334"
+    assert "*" not in flags[0]
+    assert "--remote-debugging-address=127.0.0.1" in captured["args"]

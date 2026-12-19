@@ -95,10 +95,12 @@ class CdpClient:
         self.timeout = timeout
         self._next_id = 0
         try:
+            # No Origin header on purpose: with Chrome's
+            # --remote-allow-origins=* removed, any Origin would be rejected,
+            # and a browser-driven client does not need to identify itself here.
             self._ws = websocket.create_connection(
                 _require_loopback_websocket(target.websocket_url),
                 timeout=timeout,
-                origin=self.endpoint,
             )
         except (OSError, websocket.WebSocketException) as exc:
             raise CdpError(f"CDP websocket connection failed: {exc}") from exc
