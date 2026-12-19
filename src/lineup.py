@@ -44,7 +44,11 @@ def optimize_lineup(
     if "fantasy_points" not in ranked.columns:
         raise KeyError("ranked must include a 'fantasy_points' column")
 
-    pool = ranked.sort_values("fantasy_points", ascending=False).reset_index(drop=True)
+    # Stable, deterministic ordering: points descending, ties broken by
+    # player_id so the same input always yields the same lineup.
+    pool = ranked.sort_values(
+        ["fantasy_points", "player_id"], ascending=[False, True], kind="stable"
+    ).reset_index(drop=True)
     team = _team_col(pool)
     used_ids: set[str] = set()
     lineup: dict[str, list[dict]] = {}
