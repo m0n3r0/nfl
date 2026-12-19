@@ -13,12 +13,17 @@ Seasons (see src/config.py):
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
 import requests
 
 from .config import HISTORY_SEASONS, SCHEDULE_SEASON, STATS_SEASON
+
+
+class CorpusError(RuntimeError):
+    """A required corpus dataset could not be downloaded or loaded."""
 
 # Base URL for nflverse-data release assets.
 _RELEASE_BASE = "https://github.com/nflverse/nflverse-data/releases/download"
@@ -177,30 +182,51 @@ def load_all(refresh: bool = False, stats_season: int = STATS_SEASON) -> dict[st
     return out
 
 
-def collect_corpus(refresh: bool = False) -> dict[str, pd.DataFrame]:
+def collect_corpus(refresh: bool = False, *, allow_partial: bool = False) -> dict[str, pd.DataFrame]:
     """Download and load the full 2026 projection corpus.
 
     Returns a dict with keys: players, games, injuries, depth_charts, and
     player_week_stats_{y} for each year in HISTORY_SEASONS.
+
+    Fails closed: a missing required dataset (players, games, depth_charts,
+    or any weekly history file) raises :class:`CorpusError` instead of
+    returning a silently incomplete corpus. ``allow_partial=True`` keeps the
+    old best-effort behavior for callers that deliberately want it.
     """
     out: dict[str, pd.DataFrame] = {}
-    for name in ("players", "games", "depth_charts"):
+    failures: dict[str, str] = {}
+
+    def load_critical(name: str) -> None:
         print(f"Loading {name}...")
         try:
             out[name] = load(name, refresh=refresh)
-        except Exception as exc:  # e.g. a 404 release that isn't out yet
-            print(f"  skipped {name}: {exc}")
+        except Exception as exc:  # missing release, 404, truncated download...
+            failures[name] = str(exc)
+
+    for name in ("players", "games", "depth_charts"):
+        load_critical(name)
+    for y in HISTORY_SEASONS:
+        load_critical("player_week_stats" if y == STATS_SEASON else f"player_week_stats_{y}")
+
     # Injuries get a season fallback: the current-season file does not exist
-    # until Week 1 practice reports are published (preseason 404).
+    # until Week 1 practice reports are published (preseason 404). It is
+    # advisory-only in the build, so a miss is a warning, not a hard failure.
     print("Loading injuries...")
     try:
         out["injuries"] = load_injuries(refresh=refresh)
     except Exception as exc:
-        print(f"  skipped injuries: {exc}")
-    for y in HISTORY_SEASONS:
-        key = "player_week_stats" if y == STATS_SEASON else f"player_week_stats_{y}"
-        print(f"Loading {key}...")
-        out[key] = load(key, refresh=refresh)
+        print(f"warning: skipping injuries: {exc}", file=sys.stderr)
+
+    if failures:
+        detail = "; ".join(f"{name}: {msg}" for name, msg in failures.items())
+        if allow_partial:
+            print(f"warning: continuing without {len(failures)} dataset(s): {detail}",
+                  file=sys.stderr)
+        else:
+            raise CorpusError(
+                f"corpus incomplete: {len(failures)} required dataset(s) failed "
+                f"({detail}); re-run with --refresh or fix the source release"
+            )
     return out
 
 

@@ -112,7 +112,12 @@ def cmd_validate(args) -> int:
 
 def cmd_corpus(args) -> int:
     print("Collecting 2026 projection corpus (this downloads ~80MB of data)...")
-    c = ingest.collect_corpus(refresh=args.refresh)
+    try:
+        c = ingest.collect_corpus(refresh=args.refresh)
+    except ingest.CorpusError as exc:
+        # Fail closed: never hand a silently incomplete corpus to a caller.
+        print(f"corpus build failed: {exc}", file=sys.stderr)
+        return 1
     print("Corpus ready. Tables in memory:")
     for k, v in c.items():
         if hasattr(v, "shape"):
