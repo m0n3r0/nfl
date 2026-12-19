@@ -2,7 +2,7 @@
 //! prediction-engine analytics, all native axum (the jra-van-re jv-webd
 //! method; the Flask backend and reverse proxy are gone).
 
-use nfl_webd::{router, Config};
+use nfl_webd::{router_with_shutdown, Config};
 
 /// ctrl-c + SIGTERM (matches jv-webd's graceful-shutdown pattern).
 async fn shutdown_signal() {
@@ -39,8 +39,13 @@ async fn main() {
     };
     tracing::info!("nfl-webd on {} — root={}", cfg.bind, cfg.root.display());
     // ConnectInfo no longer needed: there is no upstream proxy.
-    axum::serve(listener, router(cfg).into_make_service())
-        .with_graceful_shutdown(shutdown_signal())
+    let (app, shutdown) = router_with_shutdown(cfg);
+    axum::serve(listener, app.into_make_service())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Stop the 2s live-points watcher so the process can exit cleanly.
+            shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
         .await
         .expect("serve");
 }

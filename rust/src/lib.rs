@@ -32,6 +32,7 @@ pub mod pins;
 pub mod render;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,11 +93,7 @@ pub struct AppState {
     pub live_tx: broadcast::Sender<String>,
 }
 
-pub fn router(cfg: Config) -> Router {
-    let env = Arc::new(render::environment(&cfg.root));
-    let (live_tx, _) = broadcast::channel::<String>(64);
-    spawn_live_watcher(cfg.root.clone(), live_tx.clone());
-    let st = AppState { cfg, env, live_tx };
+fn build_router(st: AppState) -> Router {
     Router::new()
         // The public face of the stack is the league, not the model card:
         // / lands on League; the dashboard lives at /dashboard.
@@ -133,6 +130,20 @@ pub fn router(cfg: Config) -> Router {
         .with_state(st)
 }
 
+/// Router plus the handle used to stop the live-points watcher on shutdown.
+pub fn router_with_shutdown(cfg: Config) -> (Router, Arc<AtomicBool>) {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let env = Arc::new(render::environment(&cfg.root));
+    let (live_tx, _) = broadcast::channel::<String>(64);
+    let _watcher = spawn_live_watcher(cfg.root.clone(), live_tx.clone(), shutdown.clone());
+    let st = AppState { cfg, env, live_tx };
+    (build_router(st), shutdown)
+}
+
+pub fn router(cfg: Config) -> Router {
+    router_with_shutdown(cfg).0
+}
+
 /// 302 the retired "Team View" path to /league/matchup, preserving the
 /// query string so old bookmarks (a=…, week=…) land on the same view.
 async fn legacy_matchup(req: Request) -> Response {
@@ -159,30 +170,49 @@ async fn not_found(req: Request) -> Response {
 /// Watch logs/live-points.json (written by tools/live_points.py) and
 /// broadcast every change to /ws subscribers. mtime polling at 2s — no
 /// extra dependency, and the poller's atomic rename makes reads safe.
-fn spawn_live_watcher(root: PathBuf, tx: broadcast::Sender<String>) {
+fn spawn_live_watcher(
+    root: PathBuf,
+    tx: broadcast::Sender<String>,
+    shutdown: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let path = root.join("logs/live-points.json");
         let mut last: Option<std::time::SystemTime> = None;
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
             tick.tick().await;
-            if !root.exists() {
-                break; // fixture/tmp root removed — stop the task
+            if shutdown.load(Ordering::Relaxed) {
+                break; // graceful shutdown: stop the poll loop
+            }
+            // Stop when the tree itself disappears (test/tmp root removed, or
+            // the data directory was moved). A missing live-points.json is
+            // normal between writes — the poller writes tmp + rename — so
+            // keep watching instead of exiting and silently killing /ws.
+            if !root.exists() || !root.join("logs").exists() {
+                break;
             }
             let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            if mtime.is_some() && mtime != last {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    let _ = tx.send(text);
+            match mtime {
+                Some(mtime) if Some(mtime) != last => {
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        let _ = tx.send(text);
+                    }
+                    last = Some(mtime);
                 }
-                last = mtime;
+                Some(_) => {}
+                None => last = None,
             }
         }
-    });
+    })
 }
 
 /// /live-points — the artifact as JSON (initial load + polling fallback).
 async fn live_points(State(st): State<AppState>) -> Response {
-    match artifacts::read_live_points_text(&st.cfg.root) {
+    let root = st.cfg.root.clone();
+    let text = artifacts::blocking(move || artifacts::read_live_points_text(&root))
+        .await
+        .flatten();
+    match text {
         Some(text) => (
             StatusCode::OK,
             [
@@ -210,7 +240,11 @@ async fn ws_upgrade(State(st): State<AppState>, ws: WebSocketUpgrade) -> Respons
 async fn ws_conn(socket: WebSocket, st: AppState) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = st.live_tx.subscribe();
-    if let Some(text) = artifacts::read_live_points_text(&st.cfg.root) {
+    let root = st.cfg.root.clone();
+    if let Some(text) = artifacts::blocking(move || artifacts::read_live_points_text(&root))
+        .await
+        .flatten()
+    {
         if sender.send(Message::Text(text.into())).await.is_err() {
             return;
         }
@@ -258,9 +292,11 @@ async fn logo(State(st): State<AppState>, Path(file): Path<String>) -> Response 
     if !safe_segment(&file, 64) || file.starts_with('.') {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let bytes = match std::fs::read(st.cfg.root.join("data/logos").join(&file)) {
-        Ok(b) => b,
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    let path = st.cfg.root.join("data/logos").join(&file);
+    // Off the async runtime: serving an image is file I/O.
+    let bytes = match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(b)) => b,
+        _ => return StatusCode::NOT_FOUND.into_response(),
     };
     let ctype = match file.rsplit('.').next().unwrap_or("") {
         "png" => "image/png",

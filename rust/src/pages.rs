@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use axum::{
     extract::{Form, Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -119,28 +119,39 @@ fn team_names(report: Option<&Value>) -> Vec<String> {
 
 /// On-page team picker data (the top nav stays plain links): every league
 /// team, plus which one is currently shown so the select marks it selected.
-fn add_team_picker(st: &AppState, ctx: &mut Value, current: &str) {
-    let teams = team_names(artifacts::read_league_report(&st.cfg.root).as_ref());
+fn add_team_picker(ctx: &mut Value, current: &str, report: Option<&Value>) {
+    let teams = team_names(report);
     if let Some(obj) = ctx.as_object_mut() {
         obj.insert("picker_teams".into(), json!(teams));
         obj.insert("picker_current".into(), json!(current));
     }
 }
 
+/// Read the artifact snapshot off the async runtime (issue #16): file I/O and
+/// JSON parsing run on a blocking thread, and the JSONL is parsed once per
+/// file version (issue #17) instead of once per request.
+async fn load_snapshot(root: std::path::PathBuf) -> Option<artifacts::Snapshot> {
+    tokio::task::spawn_blocking(move || artifacts::load_snapshot(&root))
+        .await
+        .ok()
+}
+
 /// Shared /team context: newest runs, ok-fallback report, live pins.
 /// A corrupt pin file is shown as a notice — the operator refuses to run
 /// until it is fixed, so the page must say so loudly.
-fn team_context(st: &AppState) -> Value {
-    let runs = artifacts::read_operator_runs(&st.cfg.root, 200);
+async fn team_context(st: &AppState) -> Value {
+    let snap = load_snapshot(st.cfg.root.clone()).await;
+    let runs: &[Value] = snap.as_ref().map(|s| s.runs.as_slice()).unwrap_or(&[]);
     let latest = runs.first().cloned().unwrap_or(Value::Null);
     let report = runs
         .iter()
         .find(|r| r.get("status").and_then(Value::as_str) == Some("ok"))
         .cloned()
         .unwrap_or(Value::Null);
-    let (pins, pins_error) = match pins::load_pins(&pins::pins_path(&st.cfg.root)) {
-        Ok(p) => (json!(p), Value::Null),
-        Err(e) => (json!({}), Value::String(e.to_string())),
+    let (pins, pins_error) = match snap.as_ref().map(|s| s.pins.as_ref()) {
+        Some(Ok(pins)) => (json!(pins), Value::Null),
+        Some(Err(e)) => (json!({}), Value::String(e.to_string())),
+        None => (json!({}), Value::Null),
     };
     let my = report
         .get("matchup")
@@ -150,12 +161,12 @@ fn team_context(st: &AppState) -> Value {
         .to_string();
     let mut ctx =
         json!({"latest": latest, "report": report, "pins": pins, "pins_error": pins_error});
-    add_team_picker(st, &mut ctx, &my);
+    add_team_picker(&mut ctx, &my, snap.as_ref().and_then(|s| s.league_report.as_ref()));
     ctx
 }
 
 pub async fn team(State(st): State<AppState>) -> Response {
-    render(&st, "team.html", team_context(&st))
+    render(&st, "team.html", team_context(&st).await)
 }
 
 #[derive(Deserialize)]
@@ -164,10 +175,37 @@ pub struct PinForm {
     name: Option<String>,
 }
 
+/// CSRF guard for POST /team/pin. Browsers always send Origin on cross-site
+/// POSTs; require it to match the Host so a page the user visits cannot toggle
+/// pins through their session (the daemon is reachable via Tailscale Funnel).
+fn request_is_same_origin(headers: &HeaderMap) -> bool {
+    let (Some(host), Some(origin)) = (
+        headers.get(header::HOST).and_then(|v| v.to_str().ok()),
+        headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()),
+    ) else {
+        return false;
+    };
+    let authority = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .unwrap_or(origin)
+        .split('/')
+        .next()
+        .unwrap_or(origin);
+    authority.eq_ignore_ascii_case(host)
+}
+
 /// Tick one player's pin on/off, then redirect (POST/redirect/GET).
 /// On a corrupt pin file: refuse to overwrite it, re-render with the error
 /// (409) — the user's protection must not be silently reset.
-pub async fn pin_toggle(State(st): State<AppState>, Form(form): Form<PinForm>) -> Response {
+pub async fn pin_toggle(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<PinForm>,
+) -> Response {
+    if !request_is_same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-site pin request rejected").into_response();
+    }
     let yahoo_id = form.yahoo_id.unwrap_or_default().trim().to_string();
     let name = form.name.unwrap_or_default();
     if yahoo_id.is_empty() {
@@ -176,7 +214,7 @@ pub async fn pin_toggle(State(st): State<AppState>, Form(form): Form<PinForm>) -
     match pins::toggle_pin(&yahoo_id, &name, &pins::pins_path(&st.cfg.root)) {
         Ok(_) => (StatusCode::FOUND, [(header::LOCATION, "/team")]).into_response(),
         Err(e) => {
-            let mut ctx = team_context(&st);
+            let mut ctx = team_context(&st).await;
             ctx["pins_error"] = Value::String(e.to_string());
             (StatusCode::CONFLICT, render(&st, "team.html", ctx)).into_response()
         }
@@ -186,23 +224,14 @@ pub async fn pin_toggle(State(st): State<AppState>, Form(form): Form<PinForm>) -
 /// Team name -> served logo path, for entries whose file exists on disk.
 /// Cron (tools/logo_sync.py) owns the downloads; we only serve local files.
 fn logo_urls(root: &std::path::Path) -> Map<String, Value> {
-    let mut out = Map::new();
-    if let Some(manifest) = artifacts::read_logo_manifest(root) {
-        if let Some(obj) = manifest.as_object() {
-            for (name, entry) in obj {
-                if let Some(file) = entry.get("file").and_then(Value::as_str) {
-                    if root.join("data/logos").join(file).is_file() {
-                        out.insert(name.clone(), json!(format!("/logos/{file}")));
-                    }
-                }
-            }
-        }
-    }
-    out
+    let manifest = artifacts::read_logo_manifest(root);
+    artifacts::logo_map(root, manifest.as_ref())
 }
 
 pub async fn league(State(st): State<AppState>) -> Response {
-    let report = artifacts::read_league_report(&st.cfg.root);
+    let snap = load_snapshot(st.cfg.root.clone()).await;
+    let report = snap.as_ref().and_then(|s| s.league_report.clone());
+    let logos = snap.map(|s| s.logos).unwrap_or_default();
     let standings = report
         .as_ref()
         .and_then(|r| r.get("standings"))
@@ -253,7 +282,7 @@ pub async fn league(State(st): State<AppState>) -> Response {
     };
     let ctx = json!({"report": report.unwrap_or(Value::Null), "standings": standings,
                      "scoreboard": scoreboard, "my_name": my_name,
-                     "logos": logo_urls(&st.cfg.root)});
+                     "logos": logos});
     render(&st, "league.html", ctx)
 }
 
@@ -311,8 +340,9 @@ fn record_games(record: &Value) -> i64 {
 }
 
 pub async fn league_team(State(st): State<AppState>, Path(name): Path<String>) -> Response {
-    let latest = artifacts::read_league_report(&st.cfg.root);
-    let get = |k: &str| latest.as_ref().and_then(|r| r.get(k)).cloned();
+    let snap = load_snapshot(st.cfg.root.clone()).await;
+    let latest = snap.as_ref().and_then(|s| s.league_report.as_ref());
+    let get = |k: &str| latest.and_then(|r| r.get(k)).cloned();
     let row = team_row(get("standings").as_ref(), &name);
     let matchup = get("matchup").unwrap_or(Value::Null);
     let is_opponent = matchup.is_object()
@@ -328,7 +358,7 @@ pub async fn league_team(State(st): State<AppState>, Path(name): Path<String>) -
     if roster.is_none() && is_opponent {
         roster = get("opponent_roster").filter(|v| v.is_array());
     }
-    let history = artifacts::read_league_history(&st.cfg.root);
+    let history: &[Value] = snap.as_ref().map(|s| s.history.as_slice()).unwrap_or(&[]);
     if roster.is_none() {
         for snap in history.iter().rev() {
             if let Some(r) = snap
@@ -344,7 +374,7 @@ pub async fn league_team(State(st): State<AppState>, Path(name): Path<String>) -
         }
     }
     let mut trend: Vec<Value> = Vec::new();
-    for snap in &history {
+    for snap in history {
         if let Some(mut mine) = team_row(snap.get("standings"), &name) {
             let captured = artifacts::as_display_string(snap.get("captured_at"));
             mine.as_object_mut()
@@ -359,17 +389,14 @@ pub async fn league_team(State(st): State<AppState>, Path(name): Path<String>) -
                              "matchup": Value::Null, "roster": Value::Null,
                              "roster_date": Value::Null, "captured_at": Value::Null,
                              "logo": Value::Null});
-        add_team_picker(&st, &mut ctx, &name);
+        add_team_picker(&mut ctx, &name, latest);
         return (StatusCode::NOT_FOUND, render(&st, "league_team.html", ctx)).into_response();
     }
     let games = row
         .as_ref()
         .map(|r| record_games(r.get("record").unwrap_or(&Value::Null)))
         .unwrap_or(0);
-    let logo = logo_urls(&st.cfg.root)
-        .get(&name)
-        .cloned()
-        .unwrap_or(Value::Null);
+    let logo = snap.as_ref().and_then(|s| s.logos.get(&name)).cloned().unwrap_or(Value::Null);
     let mut ctx = json!({
         "name": name,
         "row": row.unwrap_or(Value::Null),
@@ -381,12 +408,13 @@ pub async fn league_team(State(st): State<AppState>, Path(name): Path<String>) -
         "captured_at": get("captured_at").unwrap_or(Value::Null),
         "logo": logo,
     });
-    add_team_picker(&st, &mut ctx, &name);
+    add_team_picker(&mut ctx, &name, latest);
     render(&st, "league_team.html", ctx)
 }
 
 pub async fn cron(State(st): State<AppState>) -> Response {
-    let runs = artifacts::read_operator_runs(&st.cfg.root, 14);
+    let snap = load_snapshot(st.cfg.root.clone()).await;
+    let runs: &[Value] = snap.as_ref().map(|s| s.runs.as_slice()).unwrap_or(&[]);
     let schedule: Vec<Value> = CRON_SCHEDULE
         .iter()
         .map(|(a, b, c)| json!([a, b, c]))
@@ -912,7 +940,8 @@ async fn matchup_for(
     params: HashMap<String, String>,
     path_team: Option<String>,
 ) -> Response {
-    let current = artifacts::read_league_report(&st.cfg.root);
+    let snap = load_snapshot(st.cfg.root.clone()).await;
+    let current = snap.as_ref().and_then(|s| s.league_report.clone());
     // The scoreboard's week is authoritative — the matchup page can lag
     // across the week boundary (see snapshot_week).
     let current_week = current.as_ref().and_then(snapshot_week).unwrap_or(0);
@@ -924,18 +953,27 @@ async fn matchup_for(
         .and_then(|s| s.trim().parse().ok())
         .filter(|&w| w >= 1 && w <= current_week.min(18));
     let is_past = requested.map(|w| w != current_week).unwrap_or(false);
+    let root = st.cfg.root.clone();
+    let live_current = artifacts::blocking(move || artifacts::read_live_points(&root))
+        .await
+        .flatten();
+    let live_week = match requested.filter(|_| is_past) {
+        Some(w) => {
+            let root = st.cfg.root.clone();
+            artifacts::blocking(move || artifacts::read_live_points_week(&root, w))
+                .await
+                .flatten()
+        }
+        None => None,
+    };
     let (report, live, plan_week) = if let Some(w) = requested.filter(|_| is_past) {
         (
-            past_week_snapshot(&artifacts::read_league_history(&st.cfg.root), w),
-            artifacts::read_live_points_week(&st.cfg.root, w),
+            past_week_snapshot(snap.as_ref().map(|s| s.history.as_slice()).unwrap_or(&[]), w),
+            live_week,
             Some(w),
         )
     } else {
-        (
-            current.clone(),
-            artifacts::read_live_points(&st.cfg.root),
-            None,
-        )
+        (current.clone(), live_current, None)
     };
     let matchup = report.as_ref().and_then(|r| r.get("matchup"));
     let my_name = matchup
@@ -993,7 +1031,7 @@ async fn matchup_for(
         None => Value::Null,
     };
     let rosters = report.as_ref().and_then(|r| r.get("rosters"));
-    let plan = operator_plan(&artifacts::read_operator_runs(&st.cfg.root, 200), plan_week);
+    let plan = operator_plan(snap.as_ref().map(|s| s.runs.as_slice()).unwrap_or(&[]), plan_week);
     let live_maps = matchup_live_maps(live.as_ref(), &week);
     let games = matchup_team_games(live.as_ref());
     let current_rosters = current.as_ref().and_then(|r| r.get("rosters"));

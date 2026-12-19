@@ -3,6 +3,8 @@
 //! prediction-engine analytics pages (data/web fixtures).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::broadcast;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -11,7 +13,9 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use crate::{pins, router, Config};
+use std::sync::atomic::AtomicBool;
+
+use crate::{pins, router, spawn_live_watcher, Config};
 
 const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
@@ -313,6 +317,8 @@ async fn pin_toggle_roundtrip_over_http() {
                 .method("POST")
                 .uri("/team/pin")
                 .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .header("origin", "http://127.0.0.1:5000")
                 .body(Body::from("yahoo_id=2&name=Running+Back"))
                 .unwrap(),
         )
@@ -332,6 +338,8 @@ async fn pin_toggle_roundtrip_over_http() {
             .method("POST")
             .uri("/team/pin")
             .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .header("origin", "http://127.0.0.1:5000")
             .body(Body::from("yahoo_id=2&name=Running+Back"))
             .unwrap(),
     )
@@ -339,6 +347,50 @@ async fn pin_toggle_roundtrip_over_http() {
     .unwrap();
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     assert_eq!(v["pinned"], json!({}));
+}
+
+#[tokio::test]
+async fn pin_toggle_rejects_cross_site_origin() {
+    let tmp = tempfile_dir();
+    let root = fixture_root(&tmp);
+    write_runs(&root, &[operator_record("ok")]);
+    let app = router(cfg(&root));
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/team/pin")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .header("origin", "https://evil.example")
+                .body(Body::from("yahoo_id=2&name=Running+Back"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(!root.join("data/pins.json").exists());
+}
+
+#[tokio::test]
+async fn pin_toggle_rejects_missing_origin() {
+    let tmp = tempfile_dir();
+    let root = fixture_root(&tmp);
+    write_runs(&root, &[operator_record("ok")]);
+    let app = router(cfg(&root));
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/team/pin")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .body(Body::from("yahoo_id=2&name=Running+Back"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -354,6 +406,8 @@ async fn pin_toggle_requires_id_and_refuses_corrupt_file() {
                 .method("POST")
                 .uri("/team/pin")
                 .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .header("origin", "http://127.0.0.1:5000")
                 .body(Body::from("name=Nobody"))
                 .unwrap(),
         )
@@ -370,6 +424,8 @@ async fn pin_toggle_requires_id_and_refuses_corrupt_file() {
                 .method("POST")
                 .uri("/team/pin")
                 .header("content-type", "application/x-www-form-urlencoded")
+                .header("host", "127.0.0.1:5000")
+                .header("origin", "http://127.0.0.1:5000")
                 .body(Body::from("yahoo_id=2&name=X"))
                 .unwrap(),
         )
@@ -1450,3 +1506,74 @@ fn tempfile_dir() -> PathBuf {
     std::fs::create_dir_all(&base).unwrap();
     base
 }
+
+#[tokio::test]
+async fn live_watcher_broadcasts_changes_and_survives_missing_artifact() {
+    let root = tempfile_dir();
+    std::fs::create_dir_all(root.join("logs")).unwrap();
+    let (tx, mut rx) = broadcast::channel::<String>(16);
+    let handle = spawn_live_watcher(root.clone(), tx, Arc::new(AtomicBool::new(false)));
+
+    std::fs::write(root.join("logs/live-points.json"), "{\"v\":1}").unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(6), rx.recv())
+        .await
+        .expect("watcher did not broadcast")
+        .expect("channel closed");
+    assert!(first.contains("\"v\":1"), "unexpected payload: {first}");
+
+    // The poller writes tmp+rename, so the artifact is briefly absent; the
+    // watcher must keep watching instead of exiting and killing /ws.
+    std::fs::remove_file(root.join("logs/live-points.json")).unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!handle.is_finished(), "watcher exited while the artifact was absent");
+
+    // Removing the data tree does stop it (no task leak).
+    std::fs::remove_dir_all(root.join("logs")).unwrap();
+    let joined = tokio::time::timeout(Duration::from_secs(6), handle)
+        .await
+        .expect("watcher did not stop after logs/ removal");
+    assert!(joined.is_ok());
+}
+
+#[test]
+fn league_history_cache_invalidates_on_rewrite() {
+    let root = tempfile_dir();
+    std::fs::create_dir_all(root.join("logs")).unwrap();
+    let path = root.join("logs/league-report.jsonl");
+    std::fs::write(&path, "{\"captured_at\":\"2026-01-01T00:00:00Z\"}\n").unwrap();
+
+    let first = crate::artifacts::read_league_history_cached(&root);
+    assert_eq!(first.len(), 1);
+
+    // Append a snapshot: size changes, so the cache must invalidate.
+    std::fs::write(
+        &path,
+        "{\"captured_at\":\"2026-01-01T00:00:00Z\"}\n{\"captured_at\":\"2026-01-02T00:00:00Z\"}\n",
+    )
+    .unwrap();
+    let second = crate::artifacts::read_league_history_cached(&root);
+    assert_eq!(second.len(), 2);
+    assert_eq!(second.last().unwrap()["captured_at"], "2026-01-02T00:00:00Z");
+    assert_eq!(second[0]["captured_at"], "2026-01-01T00:00:00Z");
+}
+
+#[test]
+fn operator_runs_cache_normalizes_like_the_uncached_reader() {
+    let root = tempfile_dir();
+    std::fs::create_dir_all(root.join("logs")).unwrap();
+    let path = root.join("logs/team-operator.jsonl");
+    std::fs::write(
+        &path,
+        "{\"status\":\"ok\",\"proposal\":{\"moves\":{\"team\":\"x\"},\"plan\":3}}\n",
+    )
+    .unwrap();
+
+    let cached = crate::artifacts::read_operator_runs_cached(&root, 10);
+    let live = crate::artifacts::read_operator_runs(&root, 10);
+    assert_eq!(cached.len(), live.len());
+    assert_eq!(cached[0]["proposal"]["moves"], json!([]));
+    assert_eq!(cached[0]["proposal"]["plan"], json!(null));
+    assert_eq!(cached[0]["proposal"]["moves"], live[0]["proposal"]["moves"]);
+    assert_eq!(cached[0]["proposal"]["plan"], live[0]["proposal"]["plan"]);
+}
+

@@ -33,7 +33,12 @@ fn request_refresh(st: &AppState) {
     }
 }
 
-fn refresh_info(st: &AppState) -> Value {
+async fn web_artifact(st: &AppState, name: &str) -> Option<Value> {
+    // Off the async runtime: reading/parsing data/web artifacts is disk I/O.
+    artifacts::read_web_artifact_async(&st.cfg.root, name).await
+}
+
+async fn refresh_info(st: &AppState) -> Value {
     let root = &st.cfg.root;
     let web = root.join("data/web");
     // Atomic renames change this token. No need to parse the whole season
@@ -46,7 +51,7 @@ fn refresh_info(st: &AppState) -> Value {
             .map(|d| d.as_nanos().to_string())
             .unwrap_or_default()
     };
-    let mut info = artifacts::read_web_artifact(root, "prediction-status.json")
+    let mut info = artifacts::read_web_artifact_async(root, "prediction-status.json").await
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({"phase":"offline", "live":[]}));
     let now = chrono::Utc::now();
@@ -71,13 +76,13 @@ fn refresh_info(st: &AppState) -> Value {
 
 /// Read only; status polling itself must never wake a data pull.
 pub async fn prediction_status(State(st): State<AppState>) -> Response {
-    no_store(Json(refresh_info(&st)).into_response())
+    no_store(Json(refresh_info(&st).await).into_response())
 }
 
-fn missing(st: &AppState, page: &str) -> Response {
+async fn missing(st: &AppState, page: &str) -> Response {
     let mut context = json!({"page": page});
     if matches!(page, "Win Predictions" | "Dashboard") {
-        context["refresh"] = refresh_info(st);
+        context["refresh"] = refresh_info(&st).await;
     }
     no_store(pages::render(st, "analytics_missing.html", context))
 }
@@ -89,13 +94,13 @@ fn arr(v: Option<&Value>) -> Vec<Value> {
 /// /dashboard — top projections + the honest model evaluation + Big Game summary.
 pub async fn dashboard(State(st): State<AppState>) -> Response {
     request_refresh(&st);
-    let refresh = refresh_info(&st);
-    match artifacts::read_web_artifact(&st.cfg.root, "dashboard.json") {
+    let refresh = refresh_info(&st).await;
+    match web_artifact(&st, "dashboard.json").await {
         Some(mut a) => {
             if let Some(obj) = a.as_object_mut() {
                 obj.insert("refresh".to_owned(), refresh);
                 if let Some(predictions) =
-                    artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
+                    web_artifact(&st, "predictions.json").await
                 {
                     for field in ["big_game", "season_summary"] {
                         if let Some(current) = predictions.get(field) {
@@ -106,7 +111,7 @@ pub async fn dashboard(State(st): State<AppState>) -> Response {
             }
             no_store(pages::render(&st, "dashboard.html", a))
         }
-        None => missing(&st, "Dashboard"),
+        None => missing(&st, "Dashboard").await,
     }
 }
 
@@ -115,8 +120,8 @@ pub async fn players(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "players.json") else {
-        return missing(&st, "Players");
+    let Some(a) = web_artifact(&st, "players.json").await else {
+        return missing(&st, "Players").await;
     };
     let q = params
         .get("q")
@@ -152,7 +157,7 @@ pub async fn player_detail(State(st): State<AppState>, Path(pid): Path<String>) 
     if !safe_segment(&pid, 32) {
         return (StatusCode::NOT_FOUND, "player not found").into_response();
     }
-    match artifacts::read_web_artifact(&st.cfg.root, &format!("players/{pid}.json")) {
+    match web_artifact(&st, &format!("players/{pid}.json")).await {
         Some(a) => pages::render(&st, "player.html", a),
         None => (StatusCode::NOT_FOUND, "player not found").into_response(),
     }
@@ -178,10 +183,10 @@ pub async fn predictions(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let refresh = refresh_info(&st);
-    let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "predictions.json") else {
+    let refresh = refresh_info(&st).await;
+    let Some(a) = web_artifact(&st, "predictions.json").await else {
         request_refresh(&st);
-        return missing(&st, "Win Predictions");
+        return missing(&st, "Win Predictions").await;
     };
     let selected = snapshot(&a, params.get("as_of"));
     let big_game = selected.unwrap_or(&a["big_game"]);
@@ -237,8 +242,8 @@ pub async fn ratings(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "ratings.json") else {
-        return missing(&st, "Team Ratings");
+    let Some(a) = web_artifact(&st, "ratings.json").await else {
+        return missing(&st, "Team Ratings").await;
     };
     let seasons = arr(a.get("seasons"));
     let default_season = seasons.last().and_then(Value::as_i64).unwrap_or(2026);
@@ -317,8 +322,8 @@ pub async fn strategy(
     State(st): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "strategy.json") else {
-        return missing(&st, "Game Strategy");
+    let Some(a) = web_artifact(&st, "strategy.json").await else {
+        return missing(&st, "Game Strategy").await;
     };
     let team = params
         .get("team")
@@ -352,7 +357,7 @@ pub async fn strategy(
 
 /// /sos — 2026 strength-of-schedule ranking.
 pub async fn sos(State(st): State<AppState>) -> Response {
-    match artifacts::read_web_artifact(&st.cfg.root, "sos.json") {
+    match web_artifact(&st, "sos.json").await {
         Some(mut a) => {
             if let Some(obj) = a.as_object_mut() {
                 let rows = arr(obj.get("sos"));
@@ -380,7 +385,7 @@ pub async fn sos(State(st): State<AppState>) -> Response {
             }
             pages::render(&st, "sos.html", a)
         }
-        None => missing(&st, "Strength of Schedule"),
+        None => missing(&st, "Strength of Schedule").await,
     }
 }
 
@@ -390,7 +395,7 @@ pub async fn api_predictions(
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     request_refresh(&st);
-    let Some(a) = artifacts::read_web_artifact(&st.cfg.root, "predictions.json") else {
+    let Some(a) = web_artifact(&st, "predictions.json").await else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "predictions artifact not built yet"})),
@@ -413,7 +418,7 @@ pub async fn api_big_game(
     if !params.contains_key("as_of") {
         request_refresh(&st);
     }
-    match artifacts::read_web_artifact(&st.cfg.root, "predictions.json")
+    match web_artifact(&st, "predictions.json").await
         .and_then(|a| snapshot(&a, params.get("as_of")).cloned())
     {
         Some(bg) => no_store(Json(bg).into_response()),
@@ -427,7 +432,7 @@ pub async fn api_big_game(
 
 /// /api/modelcard — evaluation + CV as JSON.
 pub async fn api_modelcard(State(st): State<AppState>) -> Response {
-    match artifacts::read_web_artifact(&st.cfg.root, "modelcard.json") {
+    match web_artifact(&st, "modelcard.json").await {
         Some(a) => Json(json!({
             "evaluation": a.get("evaluation").cloned().unwrap_or(Value::Null),
             "cv": a.get("cv").cloned().unwrap_or(Value::Null),
