@@ -17,4 +17,6 @@ shift
 ROOT=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 mkdir -p logs
+# Cap log growth before the job appends (also runs for manual cron.sh uses).
+"$ROOT/.venv/bin/python" "$ROOT/tools/rotate_logs.py" >/dev/null 2>&1 || true
 exec "$ROOT/.venv/bin/python" "$ROOT/tools/$script" "$@" >> "logs/$log-cron.log" 2>&1

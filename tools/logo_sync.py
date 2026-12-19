@@ -26,6 +26,8 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+import tempfile
+import os
 
 ROOT = Path(__file__).resolve().parents[1]
 for entry in (str(ROOT), str(ROOT / "tools")):
@@ -95,17 +97,30 @@ def sync_logos(logos: dict, *, fetch=_fetch, delay: float = 0.5,
                   file=sys.stderr)
             continue
         fname = f"{tid}{ext}"
-        tmp = logo_dir / (fname + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(logo_dir / fname)
+        # Unique temp in the same directory (mkstemp) so concurrent runs cannot
+        # write each other's temps; os.replace keeps the published file atomic.
+        fd, tmp_name = tempfile.mkstemp(dir=logo_dir, prefix=f".{fname}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(tmp, logo_dir / fname)
+        finally:
+            tmp.unlink(missing_ok=True)
         manifest[name] = {"id": tid, "url": url, "file": fname,
                           "fetched_at": datetime.now(timezone.utc).isoformat()}
         if delay:
             time.sleep(delay)  # pace even CDN downloads; be a polite client
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = manifest_path.with_name(manifest_path.name + ".tmp")
-    tmp.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(manifest_path)
+    fd, tmp_name = tempfile.mkstemp(dir=manifest_path.parent,
+                                   prefix=f".{manifest_path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
+        os.replace(tmp, manifest_path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return manifest
 
 

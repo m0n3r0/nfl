@@ -12,6 +12,7 @@ Two parts: the **toolkit** (below) and the **FD nation Yahoo operation** module
 - [Rust web architecture](docs/RUST_WEB_ARCHITECTURE.md) — the native web UI,
   including [HTTP building blocks (axum vs Apache/nginx)](docs/RUST_WEB_ARCHITECTURE.md#1b-http-building-blocks--what-replaces-apachenginx).
 - [Tests & infra](docs/code/TESTS_INFRA.md) — test map, launchd agents, templates.
+- [Ops scheduling](docs/OPS_SCHEDULING.md) — which scheduler owns each job, what each writes, and how log rotation works.
 
 ## Architecture
 

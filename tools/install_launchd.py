@@ -29,10 +29,12 @@ import os
 import plistlib
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENTS = ("browser", "web", "livepoints", "league-roster", "predreport", "predlive")
+AGENTS = ("browser", "web", "livepoints", "league-roster", "predreport",
+            "predlive", "logrotate")
 
 
 def template_path(agent: str, repo_root: Path = ROOT) -> Path:
@@ -83,7 +85,16 @@ def install(agent: str = "browser", load: bool = True) -> Path:
     rendered = render(agent)
     dest = dest_path(agent)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(plistlib.dumps(rendered))
+    # mkstemp + os.replace: a killed install must not leave a truncated plist
+    # that launchctl then refuses to load.
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.",
+                                   suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(plistlib.dumps(rendered))
+        os.replace(tmp_name, dest)
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
     if load:
         _reload(agent, dest)
     return dest

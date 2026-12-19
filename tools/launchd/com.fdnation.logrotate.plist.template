@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    Daily log cap. cron/launchd jobs append to logs/*.log forever; this keeps
+    each under tools/rotate_logs.py --max-bytes with 3 historical copies.
+    Do NOT copy directly: tools/install_launchd.py renders @REPO_ROOT@.
+  -->
+  <key>Label</key><string>com.fdnation.logrotate</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@REPO_ROOT@/.venv/bin/python</string>
+    <string>@REPO_ROOT@/tools/rotate_logs.py</string>
+  </array>
+  <key>WorkingDirectory</key><string>@REPO_ROOT@</string>
+  <key>RunAtLoad</key><false/>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>5</integer></dict>
+  <key>StandardOutPath</key><string>@REPO_ROOT@/logs/logrotate.log</string>
+  <key>StandardErrorPath</key><string>@REPO_ROOT@/logs/logrotate.log</string>
+</dict>
+</plist>
