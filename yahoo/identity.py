@@ -101,9 +101,19 @@ def reconcile_identities(
     return tuple(mappings)
 
 
+def _identity_sort_key(row: dict[str, object]) -> tuple[int, object]:
+    """Numeric Yahoo IDs first (in order), non-numeric (select names) last.
+
+    ``int()`` on every row raises ValueError when a row carries a non-numeric
+    identifier, which aborted the whole map write.
+    """
+    raw = str(row["yahoo_id"])
+    return (0, int(raw)) if raw.isdigit() else (1, raw)
+
+
 def write_identity_map(path: str | Path, mappings: Iterable[IdentityMapping]) -> None:
     """Persist a deterministic diagnostic map without authentication data."""
-    rows = sorted((mapping.as_dict() for mapping in mappings), key=lambda row: int(row["yahoo_id"]))
+    rows = sorted((mapping.as_dict() for mapping in mappings), key=_identity_sort_key)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"players": rows}, indent=2, sort_keys=True) + "\n", encoding="utf-8")

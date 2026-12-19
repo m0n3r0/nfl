@@ -80,3 +80,14 @@ def test_persisted_map_is_keyed_by_yahoo_id(tmp_path):
         "internal_team": "TB", "position": "QB", "status": "matched", "yahoo_id": "30971",
         "yahoo_name": "Baker Mayfield", "yahoo_team": "TB",
     }
+
+
+def test_write_identity_map_survives_non_numeric_yahoo_id(tmp_path):
+    mappings = reconcile_identities([
+        YahooPlayerIdentity("30971", "Baker Mayfield", "TB", "QB"),
+        YahooPlayerIdentity("select", "TBD", "TB", "QB"),
+    ], model())
+    target = tmp_path / "map.json"
+    write_identity_map(target, mappings)  # used to raise ValueError on int()
+    rows = json.loads(target.read_text())["players"]
+    assert [row["yahoo_id"] for row in rows] == ["30971", "select"]
