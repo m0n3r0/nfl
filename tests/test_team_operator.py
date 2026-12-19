@@ -332,3 +332,29 @@ def test_pins_reach_the_proposal_and_the_report(operator, monkeypatch):
     assert report["status"] == "ok"
     assert seen["pinned"] == {"7"}
     assert report["pinned"] == ["7"]
+
+
+def test_roster_sync_failure_is_surfaced_not_reported_ok(operator, tmp_path):
+    # No rosters map: update_roster returns False, and the run must say so
+    # instead of reporting status=ok with a stale live roster.
+    path = tmp_path / "league-report.json"
+    path.write_text(json.dumps({"status": "ok", "captured_at": "2026-12-19T00:00:00Z"}))
+    report = {}
+    assert operator.sync_roster_after_move(report, "Shiba Innu", [], path=path) is False
+    assert report["roster_sync_error"]
+    assert "rosters" in report["roster_sync_error"]
+
+
+def test_roster_sync_success_updates_only_the_team(operator, tmp_path):
+    path = tmp_path / "league-report.json"
+    path.write_text(json.dumps({"rosters": {"Old Team": [{"name": "Old"}]},
+                                 "standings": []}))
+    report = {}
+    rows = [{"name": "New Player", "team": "TB", "position": "QB",
+             "slot": "QB", "injury_status": "", "proj": 12.5}]
+    assert operator.sync_roster_after_move(report, "Shiba Innu", rows, path=path) is True
+    saved = json.loads(path.read_text())
+    assert saved["rosters"]["Shiba Innu"] == rows
+    assert saved["rosters"]["Old Team"] == [{"name": "Old"}]
+    assert "rosters_updated_at" in saved
+    assert report["roster_synced"] is True

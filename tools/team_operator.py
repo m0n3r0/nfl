@@ -48,6 +48,27 @@ def _audit(record: dict) -> None:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
 
 
+def sync_roster_after_move(report: dict, team: str, rows: list,
+                           path: Path | None = None) -> bool:
+    """Persist the post-move roster into the live league report.
+
+    Returns False and records roster_sync_error when the report cannot be
+    updated (missing/corrupt file or no `rosters` map). Reporting ok here
+    would hide that the web/poller keep showing the pre-move roster.
+    """
+    path = path or (ROOT / "logs" / "league-report.json")
+    try:
+        if league_report.update_roster(path, team, rows):
+            report["roster_synced"] = True
+            return True
+        report["roster_sync_error"] = "league-report.json has no rosters map"
+        print("warning: roster sync skipped (no rosters map)", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        report["roster_sync_error"] = str(exc)
+        print(f"warning: roster sync failed: {exc}", file=sys.stderr)
+    return False
+
+
 def run(args) -> dict:
     report: dict = {"time": datetime.now(timezone.utc).isoformat()}
     try:
@@ -73,7 +94,11 @@ def run(args) -> dict:
         return report
 
     if args.refresh_data:
-        ingest.collect_corpus(refresh=True)
+        try:
+            ingest.collect_corpus(refresh=True)
+        except ingest.CorpusError as exc:
+            report.update({"status": "corpus_error", "error": str(exc)})
+            return report
 
     target = find_team_target(args.endpoint)
     with CdpClient(target, args.endpoint, timeout=25) as client:
@@ -166,6 +191,7 @@ def run(args) -> dict:
             except jev.JevError as exc:
                 report["jev_error"] = str(exc)
 
+        roster_sync_failed = False
         if args.apply and proposal.moves:
             try:
                 receipt = YahooLineupOperator(client).apply(proposal.moves)
@@ -179,18 +205,13 @@ def run(args) -> dict:
                         lambda url: url.rstrip("/").endswith(TEAM_PATH), 25)
                     time.sleep(2)
                     fresh = list(my_roster(client))
-                    if league_report.update_roster(ROOT / "logs" / "league-report.json",
-                                     snapshot.team_name, fresh):
-                        report["roster_synced"] = True
-                    else:
-                        report["roster_sync_error"] = \
-                            "league-report.json has no rosters map"
-                        print("warning: roster sync skipped "
-                              "(no rosters map)", file=sys.stderr)
+                    roster_sync_failed = not sync_roster_after_move(
+                        report, snapshot.team_name, fresh)
                 except Exception as exc:  # noqa: BLE001
                     # The lineup is applied; a late roster sync must not
                     # roll the run back. The next full --all-rosters run
                     # (and the nightly one) recovers the report.
+                    roster_sync_failed = True
                     report["roster_sync_error"] = str(exc)
                     print(f"warning: roster sync failed: {exc}",
                           file=sys.stderr)
@@ -199,7 +220,7 @@ def run(args) -> dict:
                 report["error"] = str(exc)
                 return report
 
-    report["status"] = "ok"
+    report["status"] = "roster_sync_failed" if roster_sync_failed else "ok"
     return report
 
 
