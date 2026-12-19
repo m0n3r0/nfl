@@ -39,6 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from yahoo.browser import (  # noqa: E402
+    allowlist_origin,
     BACKUP_ROOT,
     DEFAULT_ENDPOINT,
     DEFAULT_PROFILE,
@@ -47,10 +48,11 @@ from yahoo.browser import (  # noqa: E402
     cdp_alive,
     find_chrome,
 )
+from yahoo.team import MANAGER_TEAM_PATH  # noqa: E402
 
 DRILL_PORT = 0  # 0 = OS-assigned, read back from the child's DevToolsActivePort
 MANAGER = "Doge"
-TEAM_PAGE = "/f1/1329011/team/002"
+TEAM_PAGE = MANAGER_TEAM_PATH
 
 
 class DrillError(RuntimeError):
@@ -75,7 +77,7 @@ def drill_launch_args(binary: str, profile_copy: str, port: int, url: str) -> li
         "--headless=new",
         f"--remote-debugging-port={port}",
         "--remote-debugging-address=127.0.0.1",
-        "--remote-allow-origins=*",
+        "--remote-allow-origins=" + allowlist_origin(port),
         "--use-mock-keychain",
         f"--user-data-dir={profile_copy}",
         "--no-first-run",
@@ -181,8 +183,9 @@ def signed_in_check(endpoint: str, url: str, manager: str = MANAGER,
             time.sleep(settle)
             continue
         tab = next((t for t in pages if "fantasysports" in t.get("url", "")), pages[0])
-        ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=20,
-                                         header={"Origin": endpoint})
+        # No Origin header: Chrome only accepts CDP websockets from clients
+        # that do not identify a web page origin (see yahoo/browser.py).
+        ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=20)
         try:
             if "fantasysports" not in tab.get("url", ""):
                 ws.send(json.dumps({"id": 99, "method": "Page.navigate",

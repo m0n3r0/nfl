@@ -18,7 +18,10 @@ from .cdp import CdpClient, CdpError, Target, list_targets, select_target
 
 LEAGUE_ID = "1329011"
 TEAM_ID = "2"
+TEAM_NAME = "Shiba Innu"
 TEAM_PATH = f"/f1/{LEAGUE_ID}/{TEAM_ID}"
+# Zero-padded manager route used by the operator tools' auth probes.
+MANAGER_TEAM_PATH = f"/f1/{LEAGUE_ID}/team/002"
 YAHOO_FANTASY_HOST = "football.fantasysports.yahoo.com"
 BASE = f"https://{YAHOO_FANTASY_HOST}"  # canonical host for every Yahoo reader
 TEAM_URL = f"{BASE}{TEAM_PATH}"
@@ -231,10 +234,11 @@ class YahooTeamReader:
               return {
                 identity: {
                   signedIn: !/Sign in to Yahoo/i.test(body),
-                  league: /FD nation|ID#\s*1329011/i.test(body),
-                  team: /Shiba Innu/i.test(body), path: path === '/f1/1329011/2',
+                  league: (body.indexOf('FD nation') >= 0 || body.indexOf('ID#' + LEAGUE_ID) >= 0),
+                  team: new RegExp(TEAM_NAME, 'i').test(body),
+                  path: path === TEAM_PATH,
                 },
-                summary: {team_name: 'Shiba Innu', record, matchup, waiver}, roster,
+                summary: {team_name: TEAM_NAME, record, matchup, waiver}, roster,
               };
             })()'''
         )

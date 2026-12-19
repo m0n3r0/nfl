@@ -32,7 +32,7 @@ cd /Users/user/m0n3r0/nfl
 ```
 
 ## Quick start (Windows draft-era, historical)
-- Edge must be open on 9222 with --remote-allow-origins=*.
+- The browser must be running with the hardened launch flags (loopback CDP port, port-specific `--remote-allow-origins`, no `--remote-allow-origins=*`). Tools connect with no Origin header via yahoo/cdp.py; a browser started before this change must be restarted to pick them up.
 - Run scripts on Windows via `py.exe` (stdin). Output base64 to round-trip to WSL.
 
 ## Endpoints that work (re-verified 2026-11-20)

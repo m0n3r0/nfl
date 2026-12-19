@@ -19,7 +19,13 @@ from src.config import league_preset
 from yahoo.cdp import CdpClient
 from yahoo.identity import YahooPlayerIdentity, reconcile_identities, write_identity_map
 from yahoo.players import YahooPlayerReader
-from yahoo.team import BASE, TEAM_PATH, YahooTeamReader, find_team_target
+from yahoo.team import (  # noqa: E402
+    BASE,
+    LEAGUE_ID,
+    TEAM_PATH,
+    YahooTeamReader,
+    find_team_target,
+)
 
 POSITIONS = ("QB", "RB", "WR", "TE")
 
@@ -39,7 +45,7 @@ def main() -> int:
             for position in POSITIONS:
                 for count in range(0, 500, 25):
                     query = urlencode({"status": "A", "pos": position, "cut_type": "33", "stat1": f"S_PW_{snapshot.week}", "count": count})
-                    client.navigate(f"{BASE}/f1/1329011/players?{query}", lambda url: urlparse(url).path == "/f1/1329011/players", 30)
+                    client.navigate(f"{BASE}/f1/{LEAGUE_ID}/players?{query}", lambda url: urlparse(url).path == f"/f1/{LEAGUE_ID}/players", 30)
                     time.sleep(0.5)
                     page = YahooPlayerReader(client).page()
                     if not page:

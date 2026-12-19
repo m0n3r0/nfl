@@ -23,14 +23,20 @@ if str(ROOT) not in sys.path:
 
 from yahoo.browser import DEFAULT_ENDPOINT, DEFAULT_URL, BrowserError, cdp_alive, ensure_browser  # noqa: E402
 from yahoo.cdp import CdpClient, CdpError, list_targets  # noqa: E402
-from yahoo.team import is_team_target, is_team_url  # noqa: E402
+from yahoo.team import (  # noqa: E402
+    MANAGER_TEAM_PATH,
+    is_team_target,
+    is_team_url,
+)
 
-AUTH_PROBE = r"""(function(){
-  return fetch('/f1/1329011/team/002', {credentials: 'same-origin'})
-    .then(function(r){ return r.text().then(function(html){
-      return {status: r.status, doge: /Doge/i.test(html), denied: /Request denied/i.test(html)}; }); })
-    .catch(function(e){ return {status: 0, doge: false, denied: false, error: String(e)}; });
-})()"""
+AUTH_PROBE = (
+    "(function(){\n"
+    "  return fetch('__MANAGER_TEAM_PATH__', {credentials: 'same-origin'})\n"
+    "    .then(function(r){ return r.text().then(function(html){\n"
+    "      return {status: r.status, doge: /Doge/i.test(html), denied: /Request denied/i.test(html)}; }); })\n"
+    "    .catch(function(e){ return {status: 0, doge: false, denied: false, error: String(e)}; });\n"
+    "})()"
+).replace("__MANAGER_TEAM_PATH__", MANAGER_TEAM_PATH)
 
 READY_PROBE = "({url: location.href, ready: document.readyState})"
 

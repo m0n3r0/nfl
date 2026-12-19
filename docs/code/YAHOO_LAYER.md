@@ -90,9 +90,13 @@ flowchart LR
 - `install_chrome_for_testing()` — downloads CfT for this CPU
   (`cft_platform`) when nothing exists.
 - `launch(...)` — detached, standard operator flags: loopback debug port,
-  `--remote-allow-origins=*`, `--use-mock-keychain` (CfT is ad-hoc signed;
-  without the flag cookies are memory-only and every login dies with the
-  process).
+  `--remote-allow-origins=<loopback origin for that port>`,
+  `--use-mock-keychain` (CfT is ad-hoc signed; without the flag cookies are
+  memory-only and every login dies with the process). The allowlist is
+  port-specific on purpose: Chrome requires the listening port even for
+  clients that send no Origin, and any web page origin is rejected, so a page
+  cannot open a CDP websocket to the logged-in profile (issue #5). Clients
+  must not send an Origin header — yahoo/cdp.py does not.
 - `cdp_alive()` / `ensure_browser()` — guarantee an answering endpoint;
   restore the profile backup first when the profile dir is missing.
 - `backup_profile()` / `restore_profile()` — snapshot/restore cookies +
